@@ -1,6 +1,6 @@
 ---
 title: Errors
-description: E_AZU_SETUP, and the boot errors Azu raises for config it can't use.
+description: E_AZU_SETUP, the boot errors Azu raises for config it can't use, and the errors a misconfigured screen shows.
 ---
 
 Azu fails early and says what to fix. Here are the errors you can meet, and what each one means.
@@ -40,12 +40,28 @@ Check any provider warnings from [`node ace configure @mezielabs/azu`](/docs/ref
 | `navigation.groups` | A list of group labels. |
 | `navigation.links` | A list of links, each with a `label` and a `url`. A link's `ability` must be a Bouncer ability object. |
 
-Resources and screens are checked at boot too. These stop the app:
+Resources are checked at boot too. These stop the app:
 
-- two resources, or two screens, with the same name.
+- two resources with the same name.
+- a resource file that fails to import, or doesn't export a resource.
+- an action named `delete`, which is Azu's own.
 - a filter named after one of the list's own parameters: `page`, `perPage`, `sort`, `direction`, `search`, or `columns`.
+- two filters with the same name.
 - a `home` that names no screen or resource.
-- a screen with both `form` and `component`, or `data` beside a form.
-- a screen without an `ability`.
-- a widget `link()` filter the resource doesn't have, or a `date()` column that isn't a date.
 - `file` or `image` fields without Drive installed.
+
+## Screen errors
+
+A misconfigured [screen](/docs/guides/screens/) or [widget](/docs/guides/widgets/#mistakes) doesn't stop the app. The screen returns a 500 and lists what to fix, and everything else works. These are the mistakes it reports:
+
+- two screens with the same name, or a name that isn't lowercase letters, digits, and dashes.
+- a file that fails to import, or doesn't export a screen.
+- a screen without a `label` or an `ability`.
+- a screen with more than one of `form`, `component`, and `widgets`, or `data` beside a form or widgets.
+- a form without `load`, `save`, a validator, or fields, or with a field screens don't support.
+- a widget missing what its kind needs, such as a progress widget's `goal()`.
+- a widget `link()` filter the resource doesn't have, or a `date()` column that isn't a date.
+
+Azu checks the screen's ability first, so a user who fails it gets the usual 403. A screen without an ability never opens. Its error shows to anyone who can open the panel, and it isn't in the navigation.
+
+When a file fails to import, the page names the file but not the error, which could contain anything. Your log and [`azu:doctor`](/docs/reference/doctor/#screens) have the full message.

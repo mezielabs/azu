@@ -7,8 +7,8 @@ import { Widget, type WidgetState } from './metrics.ts'
  * What's wrong with a widget, as messages that name it (FR-24): a
  * `date()` column that isn't a date or datetime, `link()` filters the
  * resource doesn't have or values they don't take, and widgets missing
- * what their kind needs. Boot fails on any of them; `azu:doctor`
- * reports them too.
+ * what their kind needs. A screen with any of them shows them instead of
+ * opening; `azu:doctor` reports them too.
  */
 export function widgetProblems(state: WidgetState): string[] {
   const problems: string[] = []
@@ -70,54 +70,50 @@ export function widgetProblems(state: WidgetState): string[] {
 }
 
 /**
- * A widgets screen's shape (FR-24), checked at boot: widgets made with
- * `metric`, each without problems, no `data` beside them, and ranges
- * Azu knows.
+ * What's wrong with a widgets screen (FR-24): it needs widgets made with
+ * `metric`, each without problems of its own, no `data` beside them, and
+ * ranges Azu knows.
  */
-export function assertWidgets(
+export function widgetsScreenProblems(
   label: string,
   options: { widgets: unknown; ranges?: unknown; data?: unknown }
-) {
+): string[] {
+  const { widgets, ranges } = options
   if (options.data !== undefined) {
-    throw new Error(`The "${label}" screen has widgets and "data": widgets load their own data`)
+    return [`The "${label}" screen has widgets and "data": widgets load their own data`]
   }
-  if (!Array.isArray(options.widgets) || options.widgets.length === 0) {
-    throw new Error(`The "${label}" screen's "widgets" needs at least one widget`)
+  if (!Array.isArray(widgets) || widgets.length === 0) {
+    return [`The "${label}" screen's "widgets" needs at least one widget`]
   }
-  for (const item of options.widgets as unknown[]) {
-    if (!Widget.isWidget(item)) {
-      throw new Error(
-        `The "${label}" screen's widgets must be made with metric.value() and the like`
-      )
-    }
-    const problems = widgetProblems(item.state)
-    if (problems.length > 0) throw new Error(`The "${label}" screen: ${problems[0]}`)
+  if (!widgets.every((item) => Widget.isWidget(item))) {
+    return [`The "${label}" screen's widgets must be made with metric.value() and the like`]
   }
-  if (options.ranges !== undefined) {
-    const ranges = options.ranges as unknown[]
+
+  const problems = widgets
+    .flatMap((item) => widgetProblems(item.state))
+    .map((problem) => `The "${label}" screen: ${problem}`)
+
+  if (ranges !== undefined) {
     if (!Array.isArray(ranges) || ranges.length === 0) {
-      throw new Error(`The "${label}" screen's "ranges" needs at least one range`)
+      return [...problems, `The "${label}" screen's "ranges" needs at least one range`]
     }
     const unknown = ranges.find((range) => !isRangeName(range))
     if (unknown !== undefined) {
-      throw new Error(
-        `The "${label}" screen's ranges include "${String(unknown)}"; ranges are ${RANGE_NAMES.join(', ')}`
-      )
+      return [
+        ...problems,
+        `The "${label}" screen's ranges include "${String(unknown)}"; ranges are ${RANGE_NAMES.join(', ')}`,
+      ]
     }
   }
-  const offered = (options.ranges as RangeName[] | undefined)?.length
-    ? (options.ranges as RangeName[])
-    : DEFAULT_RANGES
-  for (const item of options.widgets as Widget[]) {
-    const [problem] = bucketProblems(item.state, offered, true)
-    if (problem) throw new Error(`The "${label}" screen: ${problem}`)
-  }
+  const offered = (ranges as RangeName[] | undefined) ?? DEFAULT_RANGES
+  const tooFine = widgets.flatMap((item) => bucketProblems(item.state, offered, true))
+  return [...problems, ...tooFine.map((problem) => `The "${label}" screen: ${problem}`)]
 }
 
 /**
  * A trend's `by()` against the screen's ranges (FR-25): the ranges where
  * it needs more than `MAX_BUCKETS`. With `always`, only ranges where it
- * always does (boot refuses those); otherwise ranges where it can
+ * always does (the screen refuses those); otherwise ranges where it can
  * (`azu:doctor` reports those). A trend without `by()` follows the range
  * and never needs too many.
  */

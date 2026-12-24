@@ -11,6 +11,7 @@ import {
   checkConfig,
   checkPolicies,
   checkPublished,
+  checkScreens,
   checkScreenValidators,
   checkWidgets,
   checkValidators,
@@ -39,18 +40,22 @@ async function filesIn(dir: string, pattern: RegExp): Promise<string[]> {
  * reports what won't work as written. Config that points at missing
  * guards, disks or files; policy methods resources rely on; form fields
  * their validators don't declare; component names no file registers;
+ * screens and widgets that can't work as written;
  * and published pages whose original changed in a newer
  * `@mezielabs/azu-react`. Exits with 1 when it finds an error.
  */
 export default class AzuDoctor extends BaseCommand {
   static commandName = 'azu:doctor'
-  static description = 'Check config, policies, validators, components, widgets and published pages'
+  static description =
+    'Check config, policies, validators, components, screens, widgets and published pages'
   static options: CommandOptions = { startApp: true }
 
   async run() {
     const config = this.app.config.get<AzuConfig>('azu', defineConfig())
     const azu = await this.app.container.make('azu')
     const resources = azu.resources.all()
+    const screens = azu.screens.all()
+    const working = screens.filter(({ screen }) => screen.problems.length === 0)
     const root = fileURLToPath(this.app.appRoot)
 
     const uploadDisks = resources.flatMap((resource) =>
@@ -96,14 +101,15 @@ export default class AzuDoctor extends BaseCommand {
         viteConfig: existsSync(vite) ? await readFile(vite, 'utf8') : null,
         autoloadExists: autoload === false ? null : existsSync(this.app.makePath(autoload)),
         resourceCount: resources.length,
-        screenNames: azu.screens.all().map((entry) => entry.name),
+        screenNames: screens.map((entry) => entry.name),
         resourceNames: resources.map((resource) => resource.name),
       }),
       ...checkPolicies(resources),
       ...checkValidators(resources),
-      ...checkScreenValidators(azu.screens.all()),
-      ...checkWidgets(azu.screens.all()),
-      ...checkComponents(resources, registered, azu.screens.all()),
+      ...checkScreens(screens),
+      ...checkScreenValidators(working),
+      ...checkWidgets(working),
+      ...checkComponents(resources, registered, working),
       ...checkPublished(published, pkg && { version: pkg.version, sources }),
     ]
 
@@ -127,6 +133,7 @@ export default class AzuDoctor extends BaseCommand {
       'policies',
       'validators',
       'components',
+      'screens',
       'widgets',
       'published pages',
     ] as const

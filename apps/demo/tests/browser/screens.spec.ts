@@ -2,7 +2,10 @@ import { test } from '@japa/runner'
 import testUtils from '@adonisjs/core/services/test_utils'
 import { DateTime } from 'luxon'
 import Order from '#models/order'
-import { createUser } from '../functional/admin/helpers.ts'
+import { defineScreen, metric } from '@mezielabs/azu'
+import { accessAdmin } from '#abilities/main'
+import orderResource from '#admin/resources/order_resource'
+import { createUser, withScreen } from '../functional/admin/helpers.ts'
 import { axeViolations } from './axe.ts'
 
 /** A few orders across the last month, so both screens have rows */
@@ -116,5 +119,35 @@ test.group('Screens', (group) => {
         }
       }
     }
+  })
+
+  test('a misconfigured screen shows what to fix, and the panel carries on (#100)', async ({
+    visit,
+    browserContext,
+    assert,
+    cleanup,
+  }) => {
+    await withScreen(
+      'zz-growth',
+      defineScreen({
+        label: 'Growth',
+        ability: accessAdmin,
+        widgets: [metric.progress('Signups this week').count(orderResource) as never],
+      }),
+      cleanup
+    )
+    await browserContext.loginAs(await createUser('admin'))
+    const page = await visit('/admin/screens/sales-report')
+    const sidebar = page.locator('.azu-sidebar')
+
+    // An Inertia visit with a 500 renders in the panel, like the 403 and 404 pages
+    await sidebar.getByRole('link', { name: 'Growth' }).click()
+    await page.getByRole('heading', { level: 1, name: 'Growth' }).waitFor()
+    const alert = page.getByRole('alert')
+    await alert.getByText('the "Signups this week" widget needs goal()').waitFor()
+    assert.deepEqual(await axeViolations(page), [])
+
+    await sidebar.getByRole('link', { name: 'Sales report' }).click()
+    await page.getByRole('heading', { level: 1, name: 'Sales report' }).waitFor()
   })
 })

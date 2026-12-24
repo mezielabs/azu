@@ -1,4 +1,5 @@
 import { test } from '@japa/runner'
+import { assertProblem } from './helpers/screens.ts'
 import type { HttpContext } from '@adonisjs/core/http'
 import { Bouncer } from '@adonisjs/bouncer'
 import vine from '@vinejs/vine'
@@ -51,7 +52,7 @@ function request(body: Record<string, unknown>) {
   return { request: { body: () => body } } as unknown as HttpContext
 }
 
-/** A form-shaped object that isn't valid, for the boot errors */
+/** A form-shaped object that isn't valid, for the problems it reports */
 const loose = (options: Record<string, unknown>) =>
   defineScreen(options as unknown as Parameters<typeof defineScreen>[0])
 
@@ -73,15 +74,18 @@ test.group('Screen forms (FR-23)', () => {
 
   test('exactly one of component or form, and no data beside a form', ({ assert }) => {
     const form = { fields: [field.text('title')], validator, load: () => ({}), save: () => {} }
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ label: 'Settings', ability: admins }),
       /"Settings" screen needs exactly one of "component" \(your component\), "form" \(a form Azu renders\) or "widgets"/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ label: 'Settings', ability: admins, component: 'Settings', form }),
       /exactly one of .*, not more than one/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ label: 'Settings', ability: admins, form, data: () => ({}) }),
       /has a form and "data": a form's values come from its "load"/
     )
@@ -89,25 +93,29 @@ test.group('Screen forms (FR-23)', () => {
 
   test('a form needs load, save, a validator and fields', ({ assert }) => {
     const form = { fields: [field.text('title')], validator, load: () => ({}), save: () => {} }
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ label: 'S', ability: admins, form: { ...form, load: undefined } }),
       /form needs a "load" function/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ label: 'S', ability: admins, form: { ...form, save: undefined } }),
       /form needs a "save" function/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ label: 'S', ability: admins, form: { ...form, validator: {} } }),
       /form needs a VineJS validator/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ label: 'S', ability: admins, form: { ...form, fields: [] } }),
       /form needs fields/
     )
   })
 
-  test('file, image and relation fields, and field abilities, are boot errors naming the field', ({
+  test('file, image and relation fields, and field abilities, are problems naming the field', ({
     assert,
   }) => {
     const base = { validator, load: () => ({}), save: () => {} }
@@ -118,14 +126,16 @@ test.group('Screen forms (FR-23)', () => {
       [field.manyToMany('tags'), 'manyToMany'],
       [field.hasMany('orders'), 'hasMany'],
     ] as const) {
-      assert.throws(
+      assertProblem(
+        assert,
         () => loose({ label: 'Settings', ability: admins, form: { ...base, fields: [made] } }),
         new RegExp(
           `"Settings" screen's "${made.name}" field is a ${kind} field; screen forms take text, textarea`
         )
       )
     }
-    assert.throws(
+    assertProblem(
+      assert,
       () =>
         loose({
           label: 'Settings',

@@ -6,7 +6,7 @@ import type { ValidatorLike } from '../resources/define_resource.ts'
 import { Field } from '../resources/fields.ts'
 import { DEFAULT_RANGES, type RangeName } from '../shared/metrics.ts'
 import type { ScreenWidget } from '../widgets/metrics.ts'
-import { assertWidgets } from '../widgets/validate.ts'
+import { widgetsScreenProblems } from '../widgets/validate.ts'
 
 /**
  * A Bouncer ability, as `Bouncer.ability()` returns it. A screen needs
@@ -142,6 +142,16 @@ export type ScreenOptions<Data> =
 
 const SCREEN = Symbol.for('azu.screen')
 
+function hasLabel(options: unknown): options is { label: string } {
+  const label = (options as { label?: unknown } | null | undefined)?.label
+  return typeof label === 'string' && label.trim() !== ''
+}
+
+function hasAbility(options: unknown): options is { ability: ScreenAbility } {
+  const ability = (options as { ability?: { execute?: unknown } } | null | undefined)?.ability
+  return typeof ability?.execute === 'function'
+}
+
 /**
  * A custom screen in the admin panel (FR-20): a page of its own with
  * your component, behind its own ability. Make one with `defineScreen`.
@@ -151,7 +161,37 @@ export class Screen<Data = null> {
   /** Type-only: what `data` resolves to, for `ScreenProps` */
   declare readonly __data: Data
 
-  constructor(readonly options: ScreenOptions<Data>) {}
+  constructor(
+    readonly options: ScreenOptions<Data>,
+    /**
+     * Why the screen can't open, as messages for the developer (#100).
+     * Empty for one that works. A screen with problems never runs its
+     * component, form or widgets: it shows these instead, so a mistake
+     * in one screen doesn't stop the app from booting.
+     */
+    readonly problems: readonly string[] = [],
+    /** The error behind the problems, if one was thrown: for the log and `azu:doctor`, never the page */
+    readonly cause?: unknown
+  ) {}
+
+  /**
+   * A screen that can't open. Keeps what the navigation and the ability
+   * check need; without a usable ability, `options.ability` is undefined.
+   *
+   * @internal
+   */
+  static broken(
+    options: Partial<ScreenOptions<any>> | null | undefined,
+    problems: readonly string[],
+    cause?: unknown
+  ): Screen<any> {
+    const known = {
+      ...options,
+      label: hasLabel(options) ? options.label : 'Untitled screen',
+      ability: hasAbility(options) ? options.ability : undefined,
+    }
+    return new Screen(known as unknown as ScreenOptions<any>, problems, cause)
+  }
 
   /** The screen's form (FR-23); `undefined` for a component screen */
   get form(): ScreenForm<any> | undefined {
@@ -191,6 +231,10 @@ export class Screen<Data = null> {
  * file's default export; its name comes from the file
  * (`sales_report.ts` → `sales-report`, at `/admin/screens/sales-report`).
  *
+ * Options that can't work don't throw, since this runs while the app
+ * boots: the screen shows what's wrong instead (`screen.problems`), and
+ * `azu:doctor` reports it (#100).
+ *
  * @example
  * ```ts
  * import { defineScreen } from '@mezielabs/azu'
@@ -214,78 +258,90 @@ export function defineScreen<
     ComponentScreenOptions<Data> | FormScreenOptions<Values, Validator> | WidgetsScreenOptions
 ): Screen<Data>
 export function defineScreen(options: ScreenOptions<unknown>): Screen<unknown> {
-  if (!options || typeof options.label !== 'string' || options.label.trim() === '') {
-    throw new Error('defineScreen() needs a label')
+  try {
+    const problems = screenProblems(options)
+    return problems.length === 0 ? new Screen(options) : Screen.broken(options, problems)
+  } catch (error) {
+    // Checking the screen reads the app's resources, which can throw too
+    const name = hasLabel(options) ? `The "${options.label}" screen` : 'This screen'
+    return Screen.broken(options, [`${name} couldn't be checked`], error)
   }
+}
+
+/**
+ * What's wrong with a screen's options. The checks that make the rest
+ * meaningless come first, alone.
+ */
+function screenProblems(options: ScreenOptions<unknown>): string[] {
+  if (!hasLabel(options)) return ['defineScreen() needs a label']
   const { label } = options
-  if (
-    !options.ability ||
-    typeof (options.ability as { execute?: unknown }).execute !== 'function'
-  ) {
-    throw new Error(
-      `The "${label}" screen needs an ability: a Bouncer ability object, such as accessAdmin from #abilities/main`
-    )
+  if (!hasAbility(options)) {
+    return [
+      `The "${label}" screen needs an ability: a Bouncer ability object, such as accessAdmin from #abilities/main`,
+    ]
   }
   const hasComponent = options.component !== undefined
   const hasForm = options.form !== undefined
   const hasWidgets = options.widgets !== undefined
   const bodies = [hasComponent, hasForm, hasWidgets].filter(Boolean).length
   if (bodies !== 1) {
-    throw new Error(
+    return [
       `The "${label}" screen needs exactly one of "component" (your component), "form" (a form Azu renders) or "widgets" (widgets Azu renders)` +
-        (bodies > 1 ? ', not more than one' : '')
-    )
+        (bodies > 1 ? ', not more than one' : ''),
+    ]
   }
   if (options.ranges !== undefined && !hasWidgets) {
-    throw new Error(`The "${label}" screen has "ranges", which only a widgets screen uses`)
+    return [`The "${label}" screen has "ranges", which only a widgets screen uses`]
   }
   if (hasComponent && (typeof options.component !== 'string' || options.component === '')) {
-    throw new Error(`The "${label}" screen needs a component name`)
+    return [`The "${label}" screen needs a component name`]
   }
-  if (hasForm) assertForm(label, options as FormScreenOptions<unknown, ValidatorLike>)
-  if (hasWidgets) assertWidgets(label, options as WidgetsScreenOptions)
-  return new Screen(options)
+  if (hasForm) {
+    return formProblems(label, options as FormScreenOptions<unknown, ValidatorLike>)
+  }
+  if (hasWidgets) return widgetsScreenProblems(label, options as WidgetsScreenOptions)
+  return []
 }
 
 /**
- * A screen form's shape (FR-23), checked at boot: no `data` beside it,
- * the functions it needs, and fields of the kinds a screen supports,
- * without `.ability()`.
+ * What's wrong with a screen form (FR-23): `data` beside it, a function
+ * or validator it lacks, or fields a screen doesn't support.
  */
-function assertForm(label: string, options: FormScreenOptions<unknown, ValidatorLike>) {
+function formProblems(label: string, options: FormScreenOptions<unknown, ValidatorLike>): string[] {
   const { form } = options
   if ((options as { data?: unknown }).data !== undefined) {
-    throw new Error(
-      `The "${label}" screen has a form and "data": a form's values come from its "load"`
-    )
+    return [`The "${label}" screen has a form and "data": a form's values come from its "load"`]
   }
+  const problems: string[] = []
   for (const key of ['load', 'save'] as const) {
     if (typeof form[key] !== 'function') {
-      throw new Error(`The "${label}" screen's form needs a "${key}" function`)
+      problems.push(`The "${label}" screen's form needs a "${key}" function`)
     }
   }
   if (typeof form.validator?.validate !== 'function') {
-    throw new Error(`The "${label}" screen's form needs a VineJS validator`)
+    problems.push(`The "${label}" screen's form needs a VineJS validator`)
   }
   if (!Array.isArray(form.fields) || form.fields.length === 0) {
-    throw new Error(`The "${label}" screen's form needs fields`)
+    return [...problems, `The "${label}" screen's form needs fields`]
   }
   for (const item of form.fields as unknown[]) {
     if (!(item instanceof Field)) {
-      throw new Error(
+      problems.push(
         `The "${label}" screen's form fields must be made with field.text() and the like`
       )
+      continue
     }
     const schema: FieldSchema = item.toJSON()
     if (!SCREEN_FIELD_KINDS.has(schema.kind)) {
-      throw new Error(
+      problems.push(
         `The "${label}" screen's "${schema.name}" field is a ${schema.kind} field; screen forms take ${[...SCREEN_FIELD_KINDS].join(', ')}`
       )
     }
     if (schema.ability !== null) {
-      throw new Error(
+      problems.push(
         `The "${label}" screen's "${schema.name}" field has an ability: on a screen, the screen's ability covers the form`
       )
     }
   }
+  return problems
 }

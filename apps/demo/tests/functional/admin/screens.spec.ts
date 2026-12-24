@@ -6,7 +6,9 @@ import ace from '@adonisjs/core/services/ace'
 import app from '@adonisjs/core/services/app'
 import testUtils from '@adonisjs/core/services/test_utils'
 import { Bouncer } from '@adonisjs/bouncer'
-import { defineScreen } from '@mezielabs/azu'
+import { defineScreen, metric } from '@mezielabs/azu'
+import { accessAdmin, viewReports } from '#abilities/main'
+import orders from '#admin/resources/order_resource'
 import type { AzuConfig } from '@mezielabs/azu/types'
 import { DateTime } from 'luxon'
 import Order from '#models/order'
@@ -274,4 +276,141 @@ test.group('Admin / azu:screen --form output (FR-23)', (group) => {
     const after = await client.get(url).loginAs(admin).withInertia()
     assert.deepEqual(after.body().props.form.values, { title: 'Renamed', enabled: true })
   }).timeout(180_000)
+})
+
+/** The mistake in #100, past the type that now catches it */
+const brokenWidgets = (ability: Parameters<typeof defineScreen>[0]['ability']) =>
+  defineScreen({
+    label: 'Growth',
+    group: 'Reports',
+    ability,
+    widgets: [metric.progress('Signups this week').count(orders).date('placedAt') as never],
+  })
+
+/**
+ * A misconfigured screen or widget shows its error in the panel; the
+ * app's own routes and the other screens carry on (#100). The boot
+ * itself is tested in packages/core/tests/provider.spec.ts.
+ */
+test.group('Admin / misconfigured screens (#100)', (group) => {
+  group.each.setup(() => testUtils.db().withGlobalTransaction())
+
+  test('public routes and other screens work with a broken widget registered', async ({
+    client,
+    cleanup,
+  }) => {
+    await withScreen('zz-growth', brokenWidgets(accessAdmin), cleanup)
+    const home = await client.get('/')
+    home.assertStatus(200)
+    const login = await client.get('/login')
+    login.assertStatus(200)
+
+    const admin = await createUser('admin')
+    const overview = await client.get('/admin').loginAs(admin).withInertia()
+    overview.assertStatus(200)
+    overview.assertInertiaComponent('azu/screen')
+  })
+
+  test('the screen shows what to fix, and stays in the navigation', async ({
+    client,
+    assert,
+    cleanup,
+  }) => {
+    await withScreen('zz-growth', brokenWidgets(accessAdmin), cleanup)
+    const admin = await createUser('admin')
+    const response = await client.get('/admin/screens/zz-growth').loginAs(admin).withInertia()
+    response.assertStatus(500)
+    response.assertInertiaComponent('azu/errors/screen')
+    const { props } = response.body()
+    assert.deepEqual(props.problems, [
+      'The "Growth" screen: the "Signups this week" widget needs goal()',
+    ])
+    assert.include(props.screen, { name: 'zz-growth', label: 'Growth' })
+    assert.include(labels(props.azu.navigation), 'Growth')
+  })
+
+  test('a user who fails its ability gets the 403, not the error', async ({
+    client,
+    assert,
+    cleanup,
+  }) => {
+    await withScreen('zz-growth', brokenWidgets(viewReports), cleanup)
+    const staff = await createUser('staff')
+    const response = await client.get('/admin/screens/zz-growth').loginAs(staff).withInertia()
+    response.assertStatus(403)
+    response.assertInertiaComponent('azu/errors/forbidden')
+    assert.isUndefined(response.body().props.problems)
+
+    // Outside the panel's access gate, nothing at all
+    const customer = await createUser('customer')
+    const outside = await client.get('/admin/screens/zz-growth').loginAs(customer).withInertia()
+    outside.assertStatus(403)
+    assert.isUndefined(outside.body().props.problems)
+  })
+
+  test('as the home screen, /admin shows the error', async ({ client, cleanup }) => {
+    await withScreen('zz-growth', brokenWidgets(viewReports), cleanup)
+    withHome('zz-growth', cleanup)
+    const home = await client
+      .get('/admin')
+      .loginAs(await createUser('admin'))
+      .withInertia()
+    home.assertStatus(500)
+    home.assertInertiaComponent('azu/errors/screen')
+
+    const staff = await client
+      .get('/admin')
+      .loginAs(await createUser('staff'))
+      .withInertia()
+    staff.assertStatus(200)
+    staff.assertInertiaComponent('azu/dashboard')
+  })
+
+  test('a screen without an ability says so, and is never listed or opened', async ({
+    client,
+    assert,
+    cleanup,
+  }) => {
+    await withScreen(
+      'zz-open',
+      defineScreen({ label: 'Open', component: 'Overview', data: () => 'secret' } as never),
+      cleanup
+    )
+    const admin = await createUser('admin')
+    const response = await client.get('/admin/screens/zz-open').loginAs(admin).withInertia()
+    response.assertStatus(500)
+    response.assertInertiaComponent('azu/errors/screen')
+    const { props } = response.body()
+    assert.match(props.problems[0], /"Open" screen needs an ability/)
+    assert.isUndefined(props.data)
+    assert.notInclude(labels(props.azu.navigation), 'Open')
+  })
+
+  test('nothing is saved through a misconfigured form', async ({ client, assert, cleanup }) => {
+    let saves = 0
+    await withScreen(
+      'zz-form',
+      defineScreen({
+        label: 'Broken form',
+        ability: accessAdmin,
+        form: {
+          fields: [],
+          validator: { validate: async () => ({}) },
+          load: () => ({}),
+          save: () => {
+            saves++
+          },
+        },
+      }),
+      cleanup
+    )
+    const response = await client
+      .put('/admin/screens/zz-form')
+      .loginAs(await createUser('admin'))
+      .withCsrfToken()
+      .withInertia()
+    response.assertStatus(500)
+    response.assertInertiaComponent('azu/errors/screen')
+    assert.equal(saves, 0)
+  })
 })

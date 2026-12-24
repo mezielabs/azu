@@ -5,12 +5,15 @@ type AbilityBouncer = { allows(ability: ScreenAbility): Promise<boolean> }
 
 /**
  * Whether the user passes a screen's or link's Bouncer ability
- * (FR-20, FR-21). No Bouncer, `false`, or an ability that throws means
- * no: it fails closed.
+ * (FR-20, FR-21). No Bouncer, no ability (a screen defined without one),
+ * `false`, or an ability that throws means no: it fails closed.
  */
-export async function abilityAllows(ctx: HttpContext, ability: ScreenAbility): Promise<boolean> {
+export async function abilityAllows(
+  ctx: HttpContext,
+  ability: ScreenAbility | undefined
+): Promise<boolean> {
   const bouncer = (ctx as HttpContext & { bouncer?: AbilityBouncer }).bouncer
-  if (!bouncer) return false
+  if (!bouncer || !ability) return false
   try {
     return (await bouncer.allows(ability)) === true
   } catch (error) {

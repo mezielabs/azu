@@ -57,7 +57,7 @@ The component gets `{ data, screen }`, with `data` typed from the screen's `data
 
 Screens in `app/admin/screens` load at boot. `screens.autoload` in `config/azu.ts` sets the folder, like `resources.autoload`.
 
-Two screens with the same name stop the app from booting.
+A screen that can't work never stops your app from booting. That covers a missing ability, two screens with the same name, and a file that fails to import. The screen returns a 500 and says what to fix, and the rest of the panel works. See [Screen errors](/docs/reference/errors/#screen-errors).
 
 With autoload off, register them in `start/azu.ts`:
 
@@ -67,3 +67,5 @@ import salesReport from '#admin/screens/sales_report'
 
 azu.registerScreen('sales-report', salesReport)
 ```
+
+Note: here the import is yours, not Azu's. If the screen's file fails to import, so does `start/azu.ts`, and the app doesn't boot.

@@ -96,10 +96,31 @@ export default class AzuProvider {
   }
 
   /**
-   * After `start/azu.ts` has run: `home` must name a registered screen
-   * or resource (FR-22)
+   * A screen that can't work shows its error in the panel and nothing
+   * else changes (#100), so say so in the log as well. Only for the web
+   * server: `azu:doctor` reports them itself.
+   */
+  protected async logBrokenScreens(azu: Azu) {
+    if (this.app.getEnvironment() !== 'web') return
+    const broken = azu.screens.all().filter(({ screen }) => screen.problems.length > 0)
+    if (broken.length === 0) return
+    const logger = await this.app.container.make('logger')
+    for (const { name, screen } of broken) {
+      logger.error(
+        { err: screen.cause, screen: name },
+        `Azu can't open the "${name}" admin screen: ${screen.problems.join('; ')}`
+      )
+    }
+  }
+
+  /**
+   * After `start/azu.ts` has run, so its screens count: log the ones
+   * that can't open, and check that `home` names a registered screen or
+   * resource (FR-22)
    */
   async ready() {
-    assertHome(this.getConfig(), await this.app.container.make('azu'))
+    const azu = await this.app.container.make('azu')
+    await this.logBrokenScreens(azu)
+    assertHome(this.getConfig(), azu)
   }
 }

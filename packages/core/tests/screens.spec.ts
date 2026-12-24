@@ -1,10 +1,16 @@
 import { test } from '@japa/runner'
+import { assertProblem } from './helpers/screens.ts'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { LucidModel } from '@adonisjs/lucid/types/model'
 import { Bouncer } from '@adonisjs/bouncer'
 import { Azu } from '../src/azu.ts'
 import { defineConfig } from '../src/define_config.ts'
-import { checkComponents, checkConfig, type ConfigFacts } from '../src/doctor/checks.ts'
+import {
+  checkComponents,
+  checkConfig,
+  checkScreens,
+  type ConfigFacts,
+} from '../src/doctor/checks.ts'
 import { defineResource } from '../src/resources/define_resource.ts'
 import { buildNavigation } from '../src/resources/navigation.ts'
 import { abilityAllows } from '../src/screens/abilities.ts'
@@ -52,20 +58,33 @@ test.group('Screens (FR-20)', () => {
     assert.instanceOf(report, Screen)
     assert.isTrue(Screen.isScreen(report))
     assert.isFalse(Screen.isScreen({ options: {} }))
-    assert.throws(() => defineScreen({ label: '', ability: everyone, component: 'X' }), /a label/)
-    assert.throws(
+    assertProblem(
+      assert,
+      () => defineScreen({ label: '', ability: everyone, component: 'X' }),
+      /a label/
+    )
+    assertProblem(
+      assert,
       () => defineScreen({ label: 'Report', ability: everyone, component: '' }),
       /component name/
     )
     // A string, or no ability at all, is refused: a screen never opens by accident
-    assert.throws(
+    assertProblem(
+      assert,
       () => defineScreen({ label: 'Report', ability: 'viewReports' as never, component: 'X' }),
       /needs an ability: a Bouncer ability object/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () => defineScreen({ label: 'Report', component: 'X' } as never),
       /needs an ability/
     )
+    assertProblem(assert, () => defineScreen(undefined as never), /a label/)
+    // Its error page and the navigation have a label; the bad ability is dropped
+    const unusable = defineScreen({ label: '', ability: 'viewReports' as never, component: 'X' })
+    assert.equal(unusable.options.label, 'Untitled screen')
+    assert.isUndefined(unusable.options.ability)
+    assert.deepEqual(report.problems, [])
     assert.deepEqual(report.toSchema('sales-report'), {
       name: 'sales-report',
       label: 'Sales report',
@@ -77,7 +96,7 @@ test.group('Screens (FR-20)', () => {
     })
   })
 
-  test('names come from files; two screens with one name fail at boot', ({ assert }) => {
+  test('names come from files; a screen registered wrongly says so', ({ assert }) => {
     assert.equal(screenName('/app/admin/screens/sales_report.ts'), 'sales-report')
     assert.equal(screenName('overview.js'), 'overview')
 
@@ -86,16 +105,22 @@ test.group('Screens (FR-20)', () => {
     // The same screen again is a no-op
     registry.register('sales-report', report)
     const other = defineScreen({ label: 'Sales', ability: everyone, component: 'Sales' })
-    assert.throws(
-      () => registry.register('sales-report', other),
-      /Two admin screens are named "sales-report" \("Sales report" and "Sales"\)/
-    )
-    assert.throws(() => registry.register('Sales Report', other), /can't name a screen/)
-    assert.throws(() => registry.register('x', { options: {} } as never), /defineScreen/)
-    assert.deepEqual(
-      registry.all().map((entry) => entry.name),
-      ['sales-report']
-    )
+    assert.deepEqual(registry.get('sales-report')!.problems, [])
+
+    registry.register('sales-report', other)
+    const twice = registry.get('sales-report')!
+    assert.deepEqual(twice.problems, [
+      'Two admin screens are named "sales-report" ("Sales report" and "Sales")',
+    ])
+    // The first one's ability still guards it, and the originals are untouched
+    assert.strictEqual(twice.options.ability, admins)
+    assert.deepEqual([report.problems, other.problems], [[], []])
+
+    registry.register('Sales Report', other)
+    assert.match(registry.get('Sales Report')!.problems[0], /can't name a screen/)
+    registry.register('x', { options: {} } as never)
+    assert.match(registry.get('x')!.problems[0], /"x" isn't a screen.*defineScreen/)
+    assert.isUndefined(registry.get('x')!.options.ability)
   })
 
   test('autoloads default exports from the screens directory, named by file', async ({
@@ -115,10 +140,19 @@ export default defineScreen({ label: 'Sales report', ability: { execute() {} } a
     assert.deepEqual(await loadScreens(`${fs.basePath}/nowhere`), [])
 
     await fs.create('app/admin/screens/broken.ts', 'export default { label: "Nope" }')
-    await assert.rejects(
-      () => loadScreens(`${fs.basePath}/app/admin/screens`),
-      /must export a screen as its default/
+    await fs.create('app/admin/screens/failing.ts', 'throw new Error("secret-host refused")')
+    const [notScreen, failing, working] = await loadScreens(`${fs.basePath}/app/admin/screens`)
+    assert.equal(notScreen.name, 'broken')
+    assert.match(notScreen.screen.problems[0], /^broken\.ts must export a screen as its default/)
+    // The page's message doesn't repeat the app's own error; the log and doctor do
+    assert.equal(failing.screen.options.label, 'Failing')
+    assert.deepEqual(failing.screen.problems, ["failing.ts couldn't be loaded"])
+    assert.match((failing.screen.cause as Error).message, /secret-host/)
+    assert.match(
+      checkScreens([failing])[0].message,
+      /^failing: failing\.ts couldn't be loaded \(secret-host refused\)$/
     )
+    assert.deepEqual(working.screen.problems, [])
   })
 
   test('abilities fail closed: false, a throw, or no Bouncer is denied', async ({ assert }) => {
@@ -134,6 +168,9 @@ export default defineScreen({ label: 'Sales report', ability: { execute() {} } a
     assert.isFalse(await abilityAllows(ctx, broken))
     assert.lengthOf(warnings, 1)
     assert.isFalse(await abilityAllows({} as HttpContext, everyone))
+    // A screen defined without an ability is denied without asking Bouncer
+    assert.isFalse(await abilityAllows(ctx, undefined))
+    assert.lengthOf(warnings, 1)
   })
 
   test('the screen page preloads its component', ({ assert }) => {

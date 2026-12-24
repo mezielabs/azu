@@ -267,17 +267,25 @@ export class CustomValueWidget<HasAbility extends boolean = false> extends Widge
 
 /**
  * A figure against a goal over a period (FR-24): this month to date by
- * default, in the admin's timezone, not the screen's range.
+ * default, in the admin's timezone, not the screen's range. `goal()` is
+ * required: without it there's nothing to measure against, so it isn't a
+ * widget a screen takes (`HasGoal`).
  */
-export class ProgressWidget<R> extends ResourceWidget<'progress', R> {
+export class ProgressWidget<R, HasGoal extends boolean = false> extends ResourceWidget<
+  'progress',
+  R
+> {
+  declare readonly __hasGoal: HasGoal
+
   /** The period: day, week, month, quarter or year, to date */
   period(period: Period): this {
     return this.set('period', period)
   }
 
-  /** The goal: a number, or a function of the request */
-  goal(goal: Goal): this {
-    return this.set('goal', goal)
+  /** The goal: a number, or a function of the request. Required. */
+  goal(goal: Goal): ProgressWidget<R, true> {
+    this.set('goal', goal)
+    return this as unknown as ProgressWidget<R, true>
   }
 
   /**
@@ -472,7 +480,7 @@ class Aggregates<W extends 'value' | 'progress' | 'partition' | 'trend'> {
 type Built<W, R> = W extends 'value'
   ? ValueWidget<R>
   : W extends 'progress'
-    ? ProgressWidget<R>
+    ? ProgressWidget<R, false>
     : W extends 'trend'
       ? TrendWidget<R, false>
       : PartitionWidget<R>
@@ -502,7 +510,7 @@ class ValueAggregates extends Aggregates<'value'> {
 export const metric = {
   /** A single figure, compared with the previous period */
   value: (label: string) => new ValueAggregates('value', label),
-  /** A figure against a goal */
+  /** A figure against a goal: needs `goal()` */
   progress: (label: string) => new Aggregates('progress', label),
   /** A figure over time, in buckets (FR-25): needs `date()` */
   trend: (label: string) => new Aggregates('trend', label),
@@ -516,12 +524,13 @@ export const metric = {
 }
 
 /**
- * The widgets a screen takes: resource-backed ones, and `using()` ones
- * with an `ability()`.
+ * The widgets a screen takes: resource-backed ones (a progress widget
+ * with a `goal()`, a trend with a `date()`), and `using()` ones with an
+ * `ability()`.
  */
 export type ScreenWidget =
   | ValueWidget<any>
-  | ProgressWidget<any>
+  | ProgressWidget<any, true>
   | PartitionWidget<any>
   | TableWidget<any>
   | CustomValueWidget<true>

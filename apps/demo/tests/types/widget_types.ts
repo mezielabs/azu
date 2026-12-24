@@ -4,7 +4,7 @@
  * to fail tsc, and the valid widgets to compile.
  *
  * `link()` filter names aren't typed: resources don't carry their
- * filters' names in their type. Boot and `azu:doctor` check them.
+ * filters' names in their type. The screen and `azu:doctor` check them.
  */
 import { defineScreen, metric } from '@mezielabs/azu'
 import { accessAdmin } from '#abilities/main'
@@ -107,6 +107,22 @@ export const trendWithoutDate = defineScreen({
   widgets: [
     // @ts-expect-error a trend needs date(): the column its buckets count along
     metric.trend('Revenue').sum(orders, 'total'),
+  ],
+})
+
+export const progressWithoutGoal = defineScreen({
+  label: 'Overview',
+  ability: accessAdmin,
+  widgets: [
+    // @ts-expect-error a progress widget needs goal(): the figure it's measured against (#100)
+    metric.progress('Signups this week').count(orders).date('placedAt').period('week'),
+    // goal() anywhere in the chain, before or after the rest
+    metric.progress('Goal').count(orders).goal(5).date('placedAt').compact().width(2),
+    metric
+      .progress('Goal')
+      .count(orders)
+      .date('placedAt')
+      .goal(async () => 5),
   ],
 })
 

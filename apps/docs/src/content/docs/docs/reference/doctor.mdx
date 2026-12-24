@@ -62,6 +62,12 @@ VineJS drops keys a validator doesn't declare. So whatever a user enters in an u
 | A field, column, slot, or screen names a component no file in `inertia/admin/components` registers. | Error |
 | Two files register the same component name, so only one is used. | Warning |
 
+## Screens
+
+| Finding | Level |
+| --- | --- |
+| A screen that can't open, such as one without an ability. [Screen errors](/docs/reference/errors/#screen-errors) lists them. | Error |
+
 ## Widgets
 
 | Finding | Level |
@@ -72,7 +78,7 @@ VineJS drops keys a validator doesn't declare. So whatever a user enters in an u
 | A trend's `by()` that can need more than 100 buckets in one of the screen's ranges. | Error |
 | The widget's resource has no `viewList`, so the widget never shows. | Warning |
 
-The app refuses to boot on the widget errors too.
+The screen [shows the first three](/docs/guides/widgets/#mistakes) instead of opening. The app still boots.
 
 ## Published pages
 

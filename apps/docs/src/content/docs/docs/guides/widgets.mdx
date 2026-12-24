@@ -14,7 +14,7 @@ The demo's Overview, its home screen:
 ## Kinds
 
 - `metric.value()` is one figure.
-- `metric.progress()` is a figure against a goal.
+- `metric.progress()` is a figure against a goal. It needs a [`goal()`](#progress).
 - `metric.partition()` is a figure per value of a column, as bars.
 - `metric.table()` is a few records, with the resource's columns.
 - `metric.trend()` is a figure over time. See [Trends](/docs/guides/trends/).
@@ -68,7 +68,7 @@ Figures from 1,000,000 up are abbreviated, as "NGN 4.28M" or "-NGN 1.05B". That'
 
 Progress has its own `period()`, not the screen's range: `day`, `week`, `month`, `quarter`, or `year`, to date. It shows how much of the goal is reached, and how far through the period you are.
 
-`goal()` takes a number or `(ctx) => number`.
+`goal()` is required, and takes a number or `(ctx) => number`. Leave it out and `tsc` fails. `date()` is required too, but the types don't catch a missing one. The [screen](#mistakes) does.
 
 ## Partition
 
@@ -93,7 +93,7 @@ Tables use the resource's columns, or `.columns([...])`, a typed subset, and its
 
 - The list is filtered by the resource's own filters. It's filtered by the range too, if the resource has a `dateRange` filter on the `date()` column.
 - Partition rows link to the list, filtered by their value. That needs a select filter on that column.
-- Filter names are checked at boot.
+- Filter names are checked when the app boots. A name the resource doesn't have is a [mistake](#mistakes) the screen shows.
 
 Note: keep a widget's `link()` filters matching its `where()`. Azu can't turn a query into list filters. A link narrows the list only the ways its filters can.
 
@@ -116,6 +116,18 @@ The grid is two columns on narrower screens, and one on phones.
 Each widget loads on its own after the page appears. So a slow or failing widget never holds up the others.
 
 A widget that throws shows "Couldn't load this" in its card. Its Try again button reloads that widget alone. The error goes to your log with the screen's and widget's names.
+
+## Mistakes
+
+Most mistakes fail `tsc`: a misspelled column, or a progress widget without `goal()`. Some only show when the app boots, such as a `link()` filter the resource doesn't have.
+
+One of those never stops your app. Your own routes and the rest of the panel keep working. The screen itself returns a 500 and lists what to fix, naming each widget:
+
+```txt
+The "Overview" screen: the "Paid orders" widget links with the "state" filter, which the "orders" resource doesn't have (it has status, placedAt)
+```
+
+Only users who pass the screen's ability see that. The same message goes to your log at boot, and to [`node ace azu:doctor`](/docs/reference/doctor/#widgets), which exits with 1. Run doctor in CI to catch it before a deploy.
 
 ## Indexes
 

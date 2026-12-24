@@ -2,6 +2,16 @@
 
 `@mezielabs/azu` and `@mezielabs/azu-react` version and release together. Dates are publication dates, not when the work was done.
 
+## Unreleased
+
+### Changed
+
+- `goal()` is required on `metric.progress()` in the types, so leaving it out fails `tsc` (#100).
+
+### Fixed
+
+- A misconfigured screen or widget no longer stops the app from booting. Your own routes and the rest of the panel keep working; the screen returns a 500 and lists what to fix, for users who pass its ability. `node ace azu:doctor` reports the same problems, all of them at once, instead of crashing on the first (#100).
+
 ## 0.1.0-preview.1 — 2026-11-09
 
 ### Changed

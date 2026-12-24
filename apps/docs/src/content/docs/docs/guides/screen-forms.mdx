@@ -25,7 +25,7 @@ And its validator:
 
 ## Rules
 
-- **`form` or `component`, not both.** No `data` beside a form either: its values come from `load`. Either mistake is a type error and stops the app from booting.
+- **`form` or `component`, not both.** No `data` beside a form either: its values come from `load`. Either mistake is a type error, and the screen [shows it](/docs/reference/errors/#screen-errors) instead of opening.
 - **Field names are checked against what `load` returns.** A misspelled field fails `tsc`, as on resources.
 - **Supported fields:** text, textarea, number, decimal, boolean, select, date, datetime, and rich text. File, image, and relation fields aren't supported on screens yet.
 - **The screen's `ability` covers the form**, for opening it and for saving it. So fields have no `.ability()` here. `.readOnly()` works as on resources.

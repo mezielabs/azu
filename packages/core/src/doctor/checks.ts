@@ -14,7 +14,8 @@ import type { AzuConfig } from '../types.ts'
  */
 export type Finding = {
   level: 'error' | 'warning' | 'note'
-  area: 'config' | 'policies' | 'validators' | 'components' | 'widgets' | 'published pages'
+  area:
+    'config' | 'policies' | 'validators' | 'components' | 'screens' | 'widgets' | 'published pages'
   message: string
 }
 
@@ -132,6 +133,25 @@ export function checkValidators(resources: Resource<any, any>[]): Finding[] {
 }
 
 /**
+ * Screens that can't open (#100): each shows its problems instead. Under
+ * `widgets` for a widgets screen. The other checks take the screens that
+ * work, since these may lack anything.
+ */
+export function checkScreens(screens: { name: string; screen: Screen<any> }[]): Finding[] {
+  return screens.flatMap(({ name, screen }) =>
+    screen.problems.map((problem) => ({
+      level: 'error' as const,
+      area: screen.widgets === undefined ? ('screens' as const) : ('widgets' as const),
+      message: `${name}: ${problem}${screen.cause === undefined ? '' : ` (${causeMessage(screen.cause)})`}`,
+    }))
+  )
+}
+
+function causeMessage(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause)
+}
+
+/**
  * A form screen's fields whose input its validator doesn't declare
  * (FR-23), as `checkValidators` does for resources. Read-only fields
  * aren't saved, so they're left out.
@@ -168,7 +188,7 @@ export function checkScreenValidators(screens: { name: string; screen: Screen<an
 /**
  * Widgets on screens (FR-24) that can't work as written: a `link()`
  * filter the resource doesn't have, a `date()` column that isn't a date
- * or datetime (errors; boot fails on these too), and a resource whose
+ * or datetime (errors; the screen refuses these too), and a resource whose
  * policy has no `viewList`, so the widget never shows (warning).
  */
 export function checkWidgets(screens: { name: string; screen: Screen<any> }[]): Finding[] {
