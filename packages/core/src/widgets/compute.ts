@@ -4,7 +4,7 @@ import type { DateTime } from 'luxon'
 import { introspectTable } from '../generator/introspect_db.ts'
 import { columnName, listRecords } from '../list/list_records.ts'
 import { databaseDateTime } from '../list/filters.ts'
-import { allows } from '../resources/abilities.ts'
+import { allows, maySeeProblems } from '../resources/abilities.ts'
 import { humanize } from '../resources/labels.ts'
 import type { PartitionRow, TrendBucket, WidgetData, WidgetSchema } from '../schema.ts'
 import { abilityAllows } from '../screens/abilities.ts'
@@ -28,7 +28,8 @@ export type VisibleWidget = { key: string; widget: ScreenWidget }
 /**
  * The widgets this user may see (FR-24): a resource-backed widget needs
  * the resource's `viewList`, a `using()` one its ability, both failing
- * closed. The others are left out of the page entirely.
+ * closed. The others are left out of the page entirely. A widget whose
+ * resource can't open (#128) shows to the same users, to say so.
  */
 export async function visibleWidgets(
   ctx: HttpContext,
@@ -38,7 +39,9 @@ export async function visibleWidgets(
   for (const [index, widget] of widgets.entries()) {
     const { resource, ability } = widget.state
     const allowed = resource
-      ? await allows(ctx, resource, 'viewList')
+      ? resource.problems.length > 0
+        ? await maySeeProblems(ctx, [resource])
+        : await allows(ctx, resource, 'viewList')
       : ability
         ? await abilityAllows(ctx, ability)
         : false
@@ -90,6 +93,13 @@ export async function widgetData(
   widget: Widget,
   range: { name: RangeName; bounds: RangeBounds; info: RangeInfo }
 ): Promise<WidgetData> {
+  // Nothing reads through a resource that can't open (#128)
+  if (widget.state.resource?.problems.length) {
+    return {
+      status: 'error',
+      message: `The ${widget.state.resource.label} resource's configuration needs fixing`,
+    }
+  }
   try {
     switch (widget.state.kind) {
       case 'value':

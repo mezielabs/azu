@@ -3,14 +3,13 @@ import { humanize } from './labels.ts'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { LucidModel, ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 import type { ResourceSchema } from '../schema.ts'
-import { RuntimeException } from '@adonisjs/core/exceptions'
 import { Action, type ActionFor } from './actions.ts'
 import type { ColumnFor } from './columns.ts'
 import type { FieldFor } from './fields.ts'
 import type { Filter, FilterFor } from './filters.ts'
-import { LIST_PARAMS } from '../shared/list_filters.ts'
 import { SLOT_NAMES, type SlotName } from '../shared/slots.ts'
 import type { PolicyClass, Row, StringAttribute, StringColumn } from './model_types.ts'
+import { resourceProblems, type Problem } from './problems.ts'
 
 /**
  * Anything with VineJS's `validate()`: a compiled VineJS validator.
@@ -106,6 +105,17 @@ export function isBuiltInDelete(candidate: object): boolean {
   return BUILT_IN_DELETE.has(candidate)
 }
 
+/** A model's class name; empty when there's no model to name */
+function modelName(model: unknown): string {
+  const name = (model as { name?: unknown } | null | undefined)?.name
+  return typeof name === 'string' ? name : ''
+}
+
+/** A resource's URL name from its model's: `OrderItem` → `order-items` */
+export function resourceName(model: string): string {
+  return model === '' ? '' : string.dashCase(string.plural(model))
+}
+
 /**
  * Brands resources across module copies, so discovery can recognise
  * them even if two copies of the package are loaded.
@@ -127,12 +137,85 @@ export class Resource<
 
   /** URL name: `Product` → `products`, `OrderItem` → `order-items` */
   readonly name: string
+  readonly options: ResourceOptions<M, P>
 
   constructor(
     readonly model: M,
-    readonly options: ResourceOptions<M, P>
+    options: ResourceOptions<M, P>
   ) {
-    this.name = string.dashCase(string.plural(model.name))
+    // Never throws: this runs while the app boots (#128). `check()` says what's missing
+    this.name = resourceName(modelName(model)) || 'unnamed-resource'
+    this.options = options ?? ({} as ResourceOptions<M, P>)
+  }
+
+  #problems: Problem[] = []
+  #checked = false
+  #standIn = false
+
+  /**
+   * Why the resource can't open, as messages for the developer (#128).
+   * Empty for one that works. Nothing reads or writes through a resource
+   * with problems: its pages show these instead, so a mistake in one
+   * resource doesn't stop the app from booting.
+   */
+  get problems(): readonly string[] {
+    return this.#problems.map((problem) => problem.message)
+  }
+
+  /**
+   * The problems with the errors behind them, for the log and
+   * `azu:doctor`, never the page.
+   *
+   * @internal
+   */
+  get problemDetails(): readonly Problem[] {
+    return this.#problems
+  }
+
+  /**
+   * Whether this stands in for a resource Azu couldn't get (`broken()`):
+   * it has no real model or options, and its name is a guess.
+   *
+   * @internal
+   */
+  get isStandIn(): boolean {
+    return this.#standIn
+  }
+
+  /**
+   * Records why the resource can't open. The registry adds what it finds,
+   * such as a second resource with the same name.
+   *
+   * @internal
+   */
+  report(message: string, cause?: unknown): void {
+    this.#problems.push({ message, cause })
+  }
+
+  /**
+   * Checks the definition once, recording what can't work.
+   *
+   * @internal
+   */
+  check(): this {
+    if (this.#checked) return this
+    this.#checked = true
+    for (const { message, cause } of resourceProblems(this)) this.report(message, cause)
+    return this
+  }
+
+  /**
+   * Stands in for a resource Azu couldn't get, such as a file that throws
+   * on import, so the panel can say so at the URL it would have had.
+   *
+   * @internal
+   */
+  static broken(model: string, message: string, cause?: unknown): Resource<any, any> {
+    const resource = new Resource<any, any>({ name: model } as never, {} as never)
+    resource.#checked = true
+    resource.#standIn = true
+    resource.report(message, cause)
+    return resource
   }
 
   static isResource(value: unknown): value is Resource {
@@ -140,32 +223,15 @@ export class Resource<
   }
 
   #actions: Action<'row' | 'bulk', any, any, any>[] | null = null
-  #filters: Filter<any, string, any>[] | null = null
 
   /**
    * The resource's filters (FR-13). Each is a URL query parameter named
    * after it, so two filters can't share a name, and none may take one
-   * of the list's own parameters (`page`, `sort`, `search`…).
+   * of the list's own parameters (`page`, `sort`, `search`…): `check()`
+   * reports either.
    */
   filters(): Filter<any, string, any>[] {
-    if (this.#filters) return this.#filters
-    const filters = (this.options.filters ?? []) as Filter<any, string, any>[]
-    const seen = new Set<string>()
-    for (const item of filters) {
-      if ((LIST_PARAMS as readonly string[]).includes(item.name)) {
-        throw new RuntimeException(
-          `Resource "${this.name}" has a filter named "${item.name}", which the list uses for its own URL parameter. Give it a label that names it differently.`
-        )
-      }
-      if (seen.has(item.name)) {
-        throw new RuntimeException(
-          `Resource "${this.name}" has two filters named "${item.name}"; each needs its own URL parameter.`
-        )
-      }
-      seen.add(item.name)
-    }
-    this.#filters = filters
-    return filters
+    return (this.options.filters ?? []) as Filter<any, string, any>[]
   }
 
   /**
@@ -175,12 +241,7 @@ export class Resource<
   actions(): Action<'row' | 'bulk', any, any, any>[] {
     if (this.#actions) return this.#actions
     const declared = (this.options.actions ?? []) as Action<'row' | 'bulk', any, any, any>[]
-    if (declared.some((item) => item.name === 'delete')) {
-      throw new RuntimeException(
-        `Resource "${this.name}" declares an action named "delete", which is Azu's built-in Delete. Name it differently.`
-      )
-    }
-    const policy = this.options.policy as { prototype?: Record<string, unknown> }
+    const policy = this.options.policy as { prototype?: Record<string, unknown> } | undefined
     const deletes =
       typeof policy?.prototype?.delete === 'function'
         ? [
@@ -193,11 +254,11 @@ export class Resource<
   }
 
   get label(): string {
-    return this.options.label ?? humanize(string.plural(this.model.name))
+    return this.options.label ?? humanize(string.plural(modelName(this.model)))
   }
 
   get singularLabel(): string {
-    return this.options.singularLabel ?? humanize(this.model.name)
+    return this.options.singularLabel ?? humanize(modelName(this.model))
   }
 
   /**
@@ -241,6 +302,10 @@ export class Resource<
  * the model and abilities against the policy, so a typo fails `tsc`.
  * Export it as the default from a file in `app/admin/resources`.
  *
+ * Options that can't work don't throw, since this runs while the app
+ * boots: the resource shows what's wrong instead of opening
+ * (`resource.problems`), and `azu:doctor` reports it (#128).
+ *
  * @example
  * ```ts
  * export default defineResource(Product, {
@@ -258,7 +323,7 @@ export function defineResource<
   model: Model,
   options: ResourceOptions<NoInfer<Model>, Policy, Columns>
 ): Resource<Model, Policy, Columns> {
-  return new Resource(model, options as ResourceOptions<Model, Policy>) as Resource<
+  return new Resource(model, options as ResourceOptions<Model, Policy>).check() as Resource<
     Model,
     Policy,
     Columns

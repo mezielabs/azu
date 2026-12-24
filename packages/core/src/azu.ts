@@ -8,8 +8,12 @@ import { ScreenRegistry } from './screens/registry.ts'
  * `@mezielabs/azu/services/main`.
  */
 export class Azu {
-  readonly resources = new ResourceRegistry()
+  readonly resources: ResourceRegistry
   readonly screens = new ScreenRegistry()
+
+  constructor(options: { hasDrive?: () => boolean } = {}) {
+    this.resources = new ResourceRegistry(options)
+  }
 
   /**
    * Registers resources explicitly, from `start/azu.ts`. Use it when

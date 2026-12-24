@@ -1,7 +1,7 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import type { Azu } from '../azu.ts'
 import { renderPage } from '../render.ts'
-import { allows } from '../resources/abilities.ts'
+import { allows, maySeeProblems } from '../resources/abilities.ts'
 import type { FormErrors } from '../schema.ts'
 import { abilityAllows } from '../screens/abilities.ts'
 import type { Screen } from '../screens/define_screen.ts'
@@ -76,14 +76,19 @@ export class ScreensController {
    * `<path>/`: the `home` screen with the URL unchanged, a redirect to
    * the `home` resource's list, or the welcome page. A user who fails
    * the home screen's ability, or the home resource's `viewList`, gets
-   * the welcome page, not a 403.
+   * the welcome page, not a 403. A home resource that can't open (#128)
+   * redirects the same users, to its page that says what to fix.
    */
   async home(ctx: HttpContext) {
     const { home, path } = this.context.config
     if (home && typeof home === 'object') {
       // Only for a user who may list it; otherwise the welcome page, not a redirect to a 403
-      const resource = this.context.azu.resources.get(home.resource)
-      if (resource && (await allows(ctx, resource, 'viewList'))) {
+      const { resources } = this.context.azu
+      const resource = resources.get(home.resource)
+      const opens = resource
+        ? await allows(ctx, resource, 'viewList')
+        : await maySeeProblems(ctx, resources.brokenNamed(home.resource))
+      if (opens) {
         return ctx.response.redirect().withQs(false).toPath(`${path}/resources/${home.resource}`)
       }
       return renderPage(ctx, this.context, 'azu/dashboard', {})

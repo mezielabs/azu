@@ -11,7 +11,10 @@ import {
   checkConfig,
   checkPolicies,
   checkPublished,
+  checkResources,
   checkValidators,
+  checkWidgets,
+  isReadable,
   type ConfigFacts,
 } from '../src/doctor/checks.ts'
 import {
@@ -24,7 +27,11 @@ import {
 } from '../src/publish/pages.ts'
 import { action } from '../src/resources/actions.ts'
 import { column } from '../src/resources/columns.ts'
-import { defineResource } from '../src/resources/define_resource.ts'
+import { defineResource, Resource } from '../src/resources/define_resource.ts'
+import { ResourceRegistry } from '../src/resources/registry.ts'
+import { defineScreen } from '../src/screens/define_screen.ts'
+import { metric } from '../src/widgets/metrics.ts'
+import { filter } from '../src/resources/filters.ts'
 import { field } from '../src/resources/fields.ts'
 import { componentName } from '../shared.ts'
 
@@ -218,6 +225,72 @@ test.group('azu:doctor checks (FR-15)', () => {
           'orders: the "note" field checks annotate, which ThinPolicy doesn\'t have, so it never shows',
         ],
       ]
+    )
+  })
+
+  test("resources that can't open: every problem, once, with the error behind it (#128)", ({
+    assert,
+  }) => {
+    const twice = defineResource(model('Product'), {
+      policy: class ThinPolicy {},
+      filters: [filter.boolean('a'), filter.boolean('a')],
+      actions: [action.row('delete')],
+    } as never)
+    const registry = new ResourceRegistry().register(
+      twice,
+      defineResource(model('Product'), { policy: ProductPolicy } as never),
+      Resource.broken('Tag', "tag.ts couldn't be loaded", new Error('no such column'))
+    )
+
+    const findings = checkResources(registry.allBroken())
+    assert.isTrue(findings.every(({ level, area }) => level === 'error' && area === 'resources'))
+    assert.lengthOf(findings, 4)
+    const text = findings.map((finding) => finding.message).join('\n')
+    assert.match(text, /products: .*action named "delete"/)
+    assert.match(text, /products: .*two filters named "a"/)
+    assert.match(text, /products: Two admin resources are named "products"/)
+    assert.match(text, /tags: tag\.ts couldn't be loaded \(no such column\)/)
+
+    // The other checks read what they can, so nothing waits for a second run
+    assert.isTrue(isReadable(twice))
+    assert.match(checkPolicies([twice])[0].message, /ThinPolicy has no viewList/)
+    assert.isFalse(isReadable(registry.brokenNamed('tags')[0]))
+  })
+
+  test("widgets and home that point at a resource that can't open (#128)", ({ assert }) => {
+    const products = defineResource(model('Product'), {
+      policy: ProductPolicy,
+      actions: [action.row('delete')],
+    } as never)
+    const screen = defineScreen({
+      label: 'Overview',
+      ability: { execute() {} } as never,
+      widgets: [metric.value('Products').count(products).link({ nope: 1 }) as never],
+    })
+    // The screen works; the card says what's wrong
+    assert.deepEqual(screen.problems, [])
+    assert.deepEqual(checkWidgets([{ name: 'overview', screen }]), [
+      {
+        level: 'error',
+        area: 'widgets',
+        message: `the overview screen's "Products" widget reads products, which can't open, so it shows an error`,
+      },
+    ])
+
+    const findings = checkConfig({
+      config: defineConfig({ home: { resource: 'products' } }),
+      guards: ['web'],
+      disks: null,
+      uploadDisks: [],
+      entryExists: true,
+      viteConfig: `import azu from '@mezielabs/azu/vite'`,
+      autoloadExists: true,
+      resourceCount: 1,
+      brokenResourceNames: ['products'],
+    })
+    assert.deepEqual(
+      findings.map((finding) => finding.message),
+      [`"home" is { resource: "products" }, which can't open`]
     )
   })
 

@@ -8,7 +8,8 @@ import { Pagination } from '../list/pagination.tsx'
  * A `hasMany` field on the detail page (FR-08): one page of related
  * records, with the related resource's columns. Rows link to their own
  * detail pages when the user may view them. Paging is a partial reload
- * of `relations`, with this table's page in the URL.
+ * of `relations`, with this table's page in the URL. When the related
+ * resource can't open (#128), it says so in place of the table.
  */
 export function RelationTableView(props: { table: RelationTable; path: string; timezone: string }) {
   const { table } = props
@@ -21,6 +22,21 @@ export function RelationTableView(props: { table: RelationTable; path: string; t
     search: '',
     filters: {},
     columns: null,
+  }
+
+  if (table.problem) {
+    return (
+      <section
+        className="azu-panel azu-relation"
+        data-azu-relation={table.name}
+        aria-labelledby={`azu-relation-${table.name}`}
+      >
+        <h2 id={`azu-relation-${table.name}`} className="azu-panel-title">
+          {table.label}
+        </h2>
+        <p className="azu-description">{table.problem}</p>
+      </section>
+    )
   }
 
   return (

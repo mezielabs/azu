@@ -4,6 +4,7 @@ import type { AdminAccessMiddleware } from './middleware/admin_access_middleware
 import type { AzuConfig } from './types.ts'
 import type { Azu } from './azu.ts'
 import { logout } from './auth/admin_user.ts'
+import { answerBroken } from './middleware/broken_resource_middleware.ts'
 import { ResourcesController } from './controllers/resources_controller.ts'
 import { ScreensController } from './controllers/screens_controller.ts'
 
@@ -55,6 +56,11 @@ export function registerRoutes(
         })
         .prefix('/resources/:resource')
         .as('azu.resources')
+        /**
+         * Runs after the access gate below. A route added to this group
+         * never reaches a resource that can't open (#128)
+         */
+        .use((ctx, next) => answerBroken(ctx, next, context))
     })
     .prefix(config.path)
     .use([

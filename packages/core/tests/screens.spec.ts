@@ -11,11 +11,11 @@ import {
   checkScreens,
   type ConfigFacts,
 } from '../src/doctor/checks.ts'
-import { defineResource } from '../src/resources/define_resource.ts'
+import { defineResource, Resource } from '../src/resources/define_resource.ts'
 import { buildNavigation } from '../src/resources/navigation.ts'
 import { abilityAllows } from '../src/screens/abilities.ts'
 import { defineScreen, Screen } from '../src/screens/define_screen.ts'
-import { assertHome } from '../src/screens/home.ts'
+import { homeMayNotHaveLoaded, homeProblem } from '../src/screens/home.ts'
 import { loadScreens, screenName } from '../src/screens/loader.ts'
 import { ScreenRegistry } from '../src/screens/registry.ts'
 import { currentNavigationItem, screenBreadcrumbs, usedComponentNames } from '../shared.ts'
@@ -384,17 +384,25 @@ test.group('Home and links config (FR-21, FR-22)', () => {
     azu.register(
       defineResource({ name: 'Order' } as unknown as LucidModel, { policy: class {} } as never)
     )
-    assert.doesNotThrow(() => assertHome({ home: null }, azu))
-    assert.doesNotThrow(() => assertHome({ home: 'overview' }, azu))
-    assert.doesNotThrow(() => assertHome({ home: { resource: 'orders' } }, azu))
-    assert.throws(
-      () => assertHome({ home: 'dashboard' }, azu),
+    assert.isNull(homeProblem({ home: null }, azu))
+    assert.isNull(homeProblem({ home: 'overview' }, azu))
+    assert.isNull(homeProblem({ home: { resource: 'orders' } }, azu))
+    assert.match(
+      homeProblem({ home: 'dashboard' }, azu)!,
       /"home" in config\/azu.ts is "dashboard", but no screen has that name \(screens: overview\)/
     )
-    assert.throws(
-      () => assertHome({ home: { resource: 'invoices' } }, azu),
+    const missing = { home: { resource: 'invoices' } }
+    assert.match(
+      homeProblem(missing, azu)!,
       /\{ resource: "invoices" \}, but no resource has that name/
     )
+
+    // One that can't open is still named: its page says why (#128)
+    assert.isFalse(homeMayNotHaveLoaded(missing, azu))
+    azu.register(Resource.broken('Payment', "payment.ts couldn't be loaded"))
+    assert.isNull(homeProblem({ home: { resource: 'payments' } }, azu))
+    // And "invoices" may be the resource payment.ts would have defined
+    assert.isTrue(homeMayNotHaveLoaded(missing, azu))
   })
 })
 

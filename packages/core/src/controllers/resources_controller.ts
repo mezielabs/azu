@@ -17,6 +17,7 @@ import { listFilters, selectedRelations, usableFilters } from '../list/filters.t
 import { listRecords, recordCells } from '../list/list_records.ts'
 import { findRecord } from '../records/find_record.ts'
 import {
+  brokenRelation,
   canListRelated,
   hasManyTables,
   manyToManyReadOnlyReason,
@@ -29,7 +30,7 @@ import type { Resource } from '../resources/define_resource.ts'
 import { canList } from '../resources/navigation.ts'
 import { listStateUrl, parseListState } from '../shared/list_state.ts'
 import { AFTER_SAVE_INPUT, afterSave } from '../shared/after_save.ts'
-import type { CellValue, FormErrors, FormFieldSchema } from '../schema.ts'
+import type { CellValue, FieldSchema, FormErrors, FormFieldSchema } from '../schema.ts'
 import type { AzuConfig, RelationOptionsResponse } from '../types.ts'
 
 type Context = { config: AzuConfig; azu: Azu }
@@ -79,7 +80,9 @@ function resourcePath(context: Context, resource: Resource<any, any>, ...segment
 /**
  * The generic resource screens. Every handler resolves the resource,
  * then checks its policy on the server, on every request: hiding a
- * button is only a convenience.
+ * button is only a convenience. A resource that can't open (#128) never
+ * gets here: `answerBroken` answers for every one of these routes, and
+ * the registry wouldn't return it.
  */
 export class ResourcesController {
   constructor(protected context: Context) {}
@@ -249,7 +252,12 @@ export class ResourcesController {
     }
     return renderPage(ctx, this.context, 'azu/resource/show', {
       resource: schema,
-      fields,
+      fields: await Promise.all(
+        fields.map(async (field) => ({
+          ...field,
+          problem: await this.#relationProblem(ctx, resource, field),
+        }))
+      ),
       record: recordData(resource, record!, fields, resolved),
       timestamps: {
         createdAt: recordTimestamp(resource.model, record!, 'createdAt'),
@@ -402,7 +410,9 @@ export class ResourcesController {
   /**
    * The form's fields, with each `belongsTo` and `manyToMany` field's
    * options URL. One whose related resource the user can't list is
-   * read-only: it shows the current records, with no options. So is a
+   * read-only: it shows the current records, with no options. One whose
+   * related resource can't open (#128) is too, and says so; a read-only
+   * field is never written, so a save keeps its value. So is a
    * `manyToMany` field on an edit form with more records attached than
    * the form loads, which says why: submitting the ones it shows would
    * detach the rest.
@@ -420,7 +430,12 @@ export class ResourcesController {
       if (field.kind !== 'belongsTo' && field.kind !== 'manyToMany') {
         result.push(field)
       } else if (!(await canListRelated(ctx, this.context, resource.model, field))) {
-        result.push({ ...field, readOnly: true, optionsUrl: null })
+        result.push({
+          ...field,
+          readOnly: true,
+          optionsUrl: null,
+          readOnlyReason: await this.#relationProblem(ctx, resource, field),
+        })
       } else {
         const reason =
           field.kind === 'manyToMany' && record
@@ -435,6 +450,13 @@ export class ResourcesController {
       }
     }
     return result
+  }
+
+  /** Why a field's relation is limited, when its resource can't open (#128) */
+  async #relationProblem(ctx: HttpContext, resource: Resource<any, any>, field: FieldSchema) {
+    return field.kind === 'belongsTo' || field.kind === 'manyToMany'
+      ? brokenRelation(ctx, this.context, resource.model, field)
+      : null
   }
 
   #renderCreate(

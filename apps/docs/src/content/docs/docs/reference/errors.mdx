@@ -1,9 +1,9 @@
 ---
 title: Errors
-description: E_AZU_SETUP, the boot errors Azu raises for config it can't use, and the errors a misconfigured screen shows.
+description: E_AZU_SETUP, the boot errors Azu raises for config it can't use, and the errors a misconfigured resource or screen shows.
 ---
 
-Azu fails early and says what to fix. Here are the errors you can meet, and what each one means.
+Azu says what to fix, and where. Here are the errors you can meet, and what each one means.
 
 ## E_AZU_SETUP
 
@@ -40,15 +40,41 @@ Check any provider warnings from [`node ace configure @mezielabs/azu`](/docs/ref
 | `navigation.groups` | A list of group labels. |
 | `navigation.links` | A list of links, each with a `label` and a `url`. A link's `ability` must be a Bouncer ability object. |
 
-Resources are checked at boot too. These stop the app:
+A mistake in a [resource](#resource-errors) or a [screen](#screen-errors) doesn't stop the app. It stays in the panel, unless `start/azu.ts` itself imports a file that throws.
 
-- two resources with the same name.
+A `home` with the right shape can still name a screen or resource you don't have. Azu checks that once the server is listening, so your routes still answer. The error goes to your server's output, and the panel opens on the welcome page.
+
+## Resource errors
+
+A misconfigured [resource](/docs/guides/resources/) doesn't stop the app. Its pages return a 500 and list what to fix, and everything else works. These are the mistakes it reports:
+
+- two resources with the same name. Neither opens, since Azu can't tell which one you meant.
 - a resource file that fails to import, or doesn't export a resource.
 - an action named `delete`, which is Azu's own.
 - a filter named after one of the list's own parameters: `page`, `perPage`, `sort`, `direction`, `search`, or `columns`.
 - two filters with the same name.
-- a `home` that names no screen or resource.
 - `file` or `image` fields without Drive installed.
+
+Until you fix it, nothing reads or writes through the resource. That covers its list, detail page, forms, actions, Delete, and relation options. It isn't in the navigation either.
+
+Azu checks the policy's `viewList` first, so a user who fails it gets the usual 403. When two resources share a name, the user must pass both policies. A file that failed to import has no policy to check, so its error shows to anyone who can open the panel.
+
+Pages that point at the resource still work:
+
+| Where | What you see |
+| --- | --- |
+| A `belongsTo` field | The current record, read-only, with a note. Saving keeps its value. |
+| A `manyToMany` field | A note in place of the records. Saving keeps them attached. |
+| A `hasMany` table | A note in place of the table. |
+| A `belongsTo` filter | Nothing: the filter is left out. |
+| A widget | An error on its card. The other widgets load. |
+| `home` | The resource's error page. |
+
+Only users who may list the resource see why. For anyone else, a `manyToMany` field says it can't be shown, and the rest say nothing.
+
+When a file fails to import, the page names the file but not the error, which could contain anything. Your log and [`azu:doctor`](/docs/reference/doctor/#resources) have the full message.
+
+Note: Azu finds the resource's URL from its file's name, so `product_resource.ts` shows its error at `/admin/resources/products`.
 
 ## Screen errors
 

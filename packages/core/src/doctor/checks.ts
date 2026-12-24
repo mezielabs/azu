@@ -15,8 +15,47 @@ import type { AzuConfig } from '../types.ts'
 export type Finding = {
   level: 'error' | 'warning' | 'note'
   area:
-    'config' | 'policies' | 'validators' | 'components' | 'screens' | 'widgets' | 'published pages'
+    | 'config'
+    | 'resources'
+    | 'policies'
+    | 'validators'
+    | 'components'
+    | 'screens'
+    | 'widgets'
+    | 'published pages'
   message: string
+}
+
+/**
+ * Resources that can't open (#128): each shows its problems instead. All
+ * of them, once each: two that clash both have the message about it.
+ */
+export function checkResources(broken: Resource<any, any>[]): Finding[] {
+  const findings = broken.flatMap((resource) =>
+    resource.problemDetails.map(({ message, cause }) => ({
+      level: 'error' as const,
+      area: 'resources' as const,
+      message: `${resource.name}: ${message}${cause === undefined ? '' : ` (${causeMessage(cause)})`}`,
+    }))
+  )
+  return findings.filter(
+    (finding, index) => findings.findIndex((item) => item.message === finding.message) === index
+  )
+}
+
+/**
+ * Whether the other checks can read a resource that can't open, so doctor
+ * reports everything about it at once: not a stand-in for a file that
+ * didn't load, nor one whose definition can't be read.
+ */
+export function isReadable(resource: Resource<any, any>): boolean {
+  if (resource.isStandIn || !resource.model) return false
+  try {
+    resource.toSchema()
+    return true
+  } catch {
+    return false
+  }
 }
 
 function hasMethod(resource: Resource<any, any>, method: string): boolean {
@@ -188,8 +227,9 @@ export function checkScreenValidators(screens: { name: string; screen: Screen<an
 /**
  * Widgets on screens (FR-24) that can't work as written: a `link()`
  * filter the resource doesn't have, a `date()` column that isn't a date
- * or datetime (errors; the screen refuses these too), and a resource whose
- * policy has no `viewList`, so the widget never shows (warning).
+ * or datetime (errors; the screen refuses these too), a resource that
+ * can't open (#128, an error), and one whose policy has no `viewList`, so
+ * the widget never shows (warning).
  */
 export function checkWidgets(screens: { name: string; screen: Screen<any> }[]): Finding[] {
   const findings: Finding[] = []
@@ -211,7 +251,13 @@ export function checkWidgets(screens: { name: string; screen: Screen<any> }[]): 
         })
       }
       const resource = widget.state.resource
-      if (resource && !hasMethod(resource, 'viewList')) {
+      if (resource && resource.problems.length > 0) {
+        findings.push({
+          level: 'error',
+          area: 'widgets',
+          message: `the ${name} screen's "${widget.state.label}" widget reads ${resource.name}, which can't open, so it shows an error`,
+        })
+      } else if (resource && !hasMethod(resource, 'viewList')) {
         findings.push({
           level: 'warning',
           area: 'widgets',
@@ -331,7 +377,10 @@ export type ConfigFacts = {
   guards: string[] | null
   /** Disks in config/drive.ts; `null` without one */
   disks: string[] | null
-  /** Disks `file` and `image` fields store on (`undefined`: the default) */
+  /**
+   * Disks `file` and `image` fields store on (`undefined`: the default).
+   * Without Drive at all, the resources say so themselves (#128)
+   */
   uploadDisks: (string | undefined)[]
   entryExists: boolean
   /** vite.config.ts's source; `null` without one */
@@ -341,8 +390,10 @@ export type ConfigFacts = {
   resourceCount: number
   /** Registered screen names (FR-20) */
   screenNames?: string[]
-  /** Registered resource names */
+  /** Names of the registered resources that can open */
   resourceNames?: string[]
+  /** Names of those that can't (#128) */
+  brokenResourceNames?: string[]
 }
 
 /**
@@ -365,19 +416,15 @@ export function checkConfig(facts: ConfigFacts): Finding[] {
     )
   }
 
-  if (facts.uploadDisks.length > 0) {
-    if (facts.disks === null) {
-      add('error', 'file and image fields need Drive: node ace add @adonisjs/drive')
-    } else {
-      const named = new Set(
-        [config.defaultDisk, ...facts.uploadDisks].filter(
-          (disk): disk is string => typeof disk === 'string'
-        )
+  if (facts.uploadDisks.length > 0 && facts.disks !== null) {
+    const named = new Set(
+      [config.defaultDisk, ...facts.uploadDisks].filter(
+        (disk): disk is string => typeof disk === 'string'
       )
-      for (const disk of named) {
-        if (!facts.disks.includes(disk)) {
-          add('error', `uploads use the "${disk}" disk, which config/drive.ts doesn't define`)
-        }
+    )
+    for (const disk of named) {
+      if (!facts.disks.includes(disk)) {
+        add('error', `uploads use the "${disk}" disk, which config/drive.ts doesn't define`)
       }
     }
   }
@@ -398,7 +445,7 @@ export function checkConfig(facts: ConfigFacts): Finding[] {
     add('warning', 'no resources are registered, so the admin panel is empty')
   }
 
-  // The home screen or resource (FR-22); the app also refuses to boot
+  // The home screen or resource (FR-22); the web server throws for these too, once it listens
   const { home } = config
   if (typeof home === 'string' && !(facts.screenNames ?? []).includes(home)) {
     add('error', `"home" is "${home}", but no screen has that name`)
@@ -407,7 +454,12 @@ export function checkConfig(facts: ConfigFacts): Finding[] {
     typeof home === 'object' &&
     !(facts.resourceNames ?? []).includes(home.resource)
   ) {
-    add('error', `"home" is { resource: "${home.resource}" }, but no resource has that name`)
+    add(
+      'error',
+      (facts.brokenResourceNames ?? []).includes(home.resource)
+        ? `"home" is { resource: "${home.resource}" }, which can't open`
+        : `"home" is { resource: "${home.resource}" }, but no resource has that name`
+    )
   }
 
   // Links in a group navigation.groups doesn't list go after the listed ones (FR-21)

@@ -419,16 +419,27 @@ test.group('Widgets screens (FR-24)', () => {
     })
   })
 
-  test("a resource's own error, met while checking a widget, doesn't escape", ({ assert }) => {
+  test("a resource that can't open isn't the screen's problem (#128)", async ({ assert }) => {
     const clashing = defineResource(Order, {
       policy: NoListPolicy,
       filters: [filter.dateRange('placedAt'), filter.dateRange('placedAt')],
     })
-    const screen = loose({
-      widgets: [metric.value('Orders').count(clashing).link({ placedAt: 'x' })],
+    const widget = metric.value('Orders').count(clashing).link({ placedAt: 'x' })
+    const screen = loose({ widgets: [widget] })
+    assert.deepEqual(screen.problems, [])
+    assert.match(clashing.problems[0], /two filters named "placedAt"/)
+
+    // The card says so, without running its query
+    const range = rangeBounds('7d', 'UTC')
+    const data = await widgetData({} as never, { path: '/admin', timezone: 'UTC' }, 'x', widget, {
+      name: '7d',
+      bounds: range,
+      info: rangeInfo('7d', range, 'UTC'),
     })
-    assert.deepEqual(screen.problems, ['The "Overview" screen couldn\'t be checked'])
-    assert.match((screen.cause as Error).message, /two filters named "placedAt"/)
+    assert.deepEqual(data, {
+      status: 'error',
+      message: "The Orders resource's configuration needs fixing",
+    })
   })
 
   test('doctor: widget problems are errors; a resource without viewList is a warning', ({

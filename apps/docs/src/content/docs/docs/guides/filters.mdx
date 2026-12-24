@@ -29,7 +29,7 @@ Every filter takes `.label()`, as the demo's `filter.boolean('isFeatured').label
 
 ## Reserved names
 
-A filter can't be named after the list's own parameters: `page`, `perPage`, `sort`, `direction`, `search`, or `columns`. If one is, Azu refuses to boot.
+A filter can't be named after the list's own parameters: `page`, `perPage`, `sort`, `direction`, `search`, or `columns`. If one is, the resource [shows an error](/docs/reference/errors/#resource-errors) instead of opening.
 
 ## Bad values
 

@@ -23,14 +23,21 @@ Note: values `defineConfig` already validates (`perPage`, `timezone`, `brand.col
 | --- | --- |
 | `config/auth.ts` is missing, so no one can sign in. | Error |
 | `guard` names a guard `config/auth.ts` doesn't have. | Error |
-| `file` or `image` fields with no Drive installed. | Error |
 | An upload disk, or `defaultDisk`, that `config/drive.ts` doesn't define. | Error |
 | The `entry` file doesn't exist. | Error |
 | `vite.config.ts` is missing, or doesn't use the `azu()` plugin. | Error |
-| `home` names no screen or resource. | Error |
+| `home` names no screen or resource, or a resource that can't open. | Error |
 | `resources.autoload` points at a folder that doesn't exist. | Warning |
 | No resources are registered, so the panel is empty. | Warning |
 | A link's `group` isn't in `navigation.groups`, so it comes after the listed groups. | Note |
+
+## Resources
+
+| Finding | Level |
+| --- | --- |
+| A resource that can't open, such as one with two filters of the same name. [Resource errors](/docs/reference/errors/#resource-errors) lists them. | Error |
+
+Doctor lists every problem with every resource in one run. It runs the checks below on those resources too, when it can read them.
 
 ## Policies
 
@@ -76,9 +83,10 @@ VineJS drops keys a validator doesn't declare. So whatever a user enters in an u
 | A `date()` column that isn't a date or datetime. | Error |
 | A widget missing what its kind needs. | Error |
 | A trend's `by()` that can need more than 100 buckets in one of the screen's ranges. | Error |
+| The widget's resource can't open, so the widget shows an error. | Error |
 | The widget's resource has no `viewList`, so the widget never shows. | Warning |
 
-The screen [shows the first three](/docs/guides/widgets/#mistakes) instead of opening. The app still boots.
+The screen [shows the first three](/docs/guides/widgets/#mistakes) instead of opening. For the others, it opens. The app always boots.
 
 ## Published pages
 

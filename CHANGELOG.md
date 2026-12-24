@@ -11,6 +11,9 @@
 ### Fixed
 
 - A misconfigured screen or widget no longer stops the app from booting. Your own routes and the rest of the panel keep working; the screen returns a 500 and lists what to fix, for users who pass its ability. `node ace azu:doctor` reports the same problems, all of them at once, instead of crashing on the first (#100).
+- A misconfigured resource no longer stops the app from booting either: two with one name, a file that fails to import, an action named `delete`, a reserved or repeated filter name, or upload fields without Drive. Its pages return a 500 and list what to fix, for users who pass the policy's `viewList`, and nothing reads or writes through it until it's fixed. Relations and widgets that point at it say so, and saving a form keeps their values. `node ace azu:doctor` reports every problem at once (#128).
+- `node ace azu:doctor` reports a `home` that names no screen or resource instead of crashing on it (#128).
+- A widget that can't load shows its reason when it has one, such as a trend that needs more than 100 days, instead of always "Couldn't load this" (#128).
 
 ## 0.1.0-preview.1 — 2026-11-09
 

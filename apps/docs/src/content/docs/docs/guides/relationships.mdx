@@ -39,7 +39,7 @@ Azu syncs the pivot rows with the validator's output, in the same transaction as
 
 ### When the picker is read-only
 
-The picker is read-only for users who can't list the related resource.
+The picker is read-only for users who can't list the related resource. It's also read-only while that resource [has a mistake](/docs/reference/errors/#resource-errors), and saving keeps what's attached.
 
 It's also read-only on edit when the related resource's `query` scope hides some attached records. The form explains why. The server checks the scope again on submit, and ignores changes to that field. The whole attachment set is kept. Its current keys still reach the validator.
 

@@ -1,5 +1,5 @@
 import app from '@adonisjs/core/services/app'
-import type { Azu } from '@mezielabs/azu'
+import { defineResource, type Azu } from '@mezielabs/azu'
 import type { AzuConfig } from '@mezielabs/azu/types'
 import { randomUUID } from 'node:crypto'
 import db from '@adonisjs/lucid/services/db'
@@ -75,4 +75,38 @@ export async function withScreen(
   cleanup(() => {
     Object.assign(azu, { screens: original })
   })
+}
+
+type AnyResource = ReturnType<Azu['resources']['all']>[number]
+
+/** A fresh copy of a resource, with some options changed: typically to break it */
+export function copyResource(resource: AnyResource, options: object = {}): AnyResource {
+  return defineResource(resource.model, { ...resource.options, ...options } as never) as never
+}
+
+/**
+ * Swaps resources for one test (#128): the demo's, each replaced by the
+ * ones given under its name, put back afterwards. All are copies, so
+ * nothing marks the demo's own as broken.
+ */
+export async function withResources(
+  replacements: Record<string, AnyResource[]>,
+  cleanup: (callback: () => void) => void,
+  options: { hasDrive?: boolean } = {}
+) {
+  const azu = await app.container.make('azu')
+  const original = azu.resources
+  const { hasDrive = true } = options
+  const Registry = original.constructor as new (options: {
+    hasDrive: () => boolean
+  }) => typeof original
+  const registry = new Registry({ hasDrive: () => hasDrive })
+  for (const resource of original.all()) {
+    registry.register(...(replacements[resource.name] ?? [copyResource(resource)]))
+  }
+  Object.assign(azu, { resources: registry })
+  cleanup(() => {
+    Object.assign(azu, { resources: original })
+  })
+  return registry
 }
