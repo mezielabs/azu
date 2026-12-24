@@ -16,6 +16,7 @@ export const PAGE_NAMES = [
   'resource/show',
   'errors/forbidden',
   'errors/not_found',
+  'errors/screen',
   'screen',
 ] as const
 

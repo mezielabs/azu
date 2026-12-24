@@ -72,6 +72,7 @@ export type {
   RelationOptionsResponse,
   ForbiddenPageProps,
   NotFoundPageProps,
+  ScreenErrorPageProps,
   AzuSharedProps,
   NavigationGroup,
   NavigationItem,

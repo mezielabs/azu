@@ -260,6 +260,15 @@ export type DashboardPageProps = AzuSharedProps
 export type ForbiddenPageProps = AzuSharedProps
 
 /**
+ * Props for the `azu/errors/screen` page, shown with a 500 in place of a
+ * screen that can't open (#100): the screen, and what's wrong with it.
+ */
+export type ScreenErrorPageProps = AzuSharedProps & {
+  screen: ScreenSchema
+  problems: string[]
+}
+
+/**
  * Props for the `azu/resource/index` page: the schema, one page of
  * rows, and the URL state that produced it.
  */
@@ -421,6 +430,7 @@ export interface AzuPages {
   'azu/resource/show': ResourceShowPageProps
   'azu/errors/forbidden': ForbiddenPageProps
   'azu/errors/not_found': NotFoundPageProps
+  'azu/errors/screen': ScreenErrorPageProps
   'azu/screen': ScreenPageProps
 }
 

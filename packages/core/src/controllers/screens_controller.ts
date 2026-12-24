@@ -22,7 +22,8 @@ export class ScreensController {
 
   /**
    * `<path>/screens/:screen`: the screen, a 404 when there's none by
-   * that name, or the forbidden page (403) when its ability fails.
+   * that name, or the forbidden page (403) when its ability fails. One
+   * that's misconfigured shows what's wrong (500).
    */
   async show(ctx: HttpContext) {
     const screen = this.context.azu.screens.get(ctx.params.screen)
@@ -30,7 +31,7 @@ export class ScreensController {
       ctx.response.status(404)
       return renderPage(ctx, this.context, 'azu/errors/not_found', {})
     }
-    if (!(await abilityAllows(ctx, screen.options.ability))) {
+    if (!(await this.#mayOpen(ctx, screen))) {
       ctx.response.status(403)
       return renderPage(ctx, this.context, 'azu/errors/forbidden', {})
     }
@@ -50,10 +51,12 @@ export class ScreensController {
       ctx.response.status(404)
       return renderPage(ctx, this.context, 'azu/errors/not_found', {})
     }
-    if (!(await abilityAllows(ctx, screen.options.ability))) {
+    if (!(await this.#mayOpen(ctx, screen))) {
       ctx.response.status(403)
       return renderPage(ctx, this.context, 'azu/errors/forbidden', {})
     }
+    // Nothing is saved through a form that can't work
+    if (screen.problems.length > 0) return this.#render(ctx, name, screen)
     const fields = screenFormFields(screen.form)
     const result = await saveScreenForm(ctx, screen, fields, {
       timezone: this.context.config.timezone,
@@ -86,13 +89,30 @@ export class ScreensController {
       return renderPage(ctx, this.context, 'azu/dashboard', {})
     }
     const screen = home ? this.context.azu.screens.get(home) : undefined
-    if (home && screen && (await abilityAllows(ctx, screen.options.ability))) {
+    if (home && screen && (await this.#mayOpen(ctx, screen))) {
       return this.#render(ctx, home, screen)
     }
     return renderPage(ctx, this.context, 'azu/dashboard', {})
   }
 
+  /**
+   * Whether the user gets past the screen's ability. A screen defined
+   * without a usable one never opens, so there's only its error to show:
+   * anyone the access gate lets in may see that.
+   */
+  async #mayOpen(ctx: HttpContext, screen: Screen<any>): Promise<boolean> {
+    if (screen.problems.length > 0 && !screen.options.ability) return true
+    return abilityAllows(ctx, screen.options.ability)
+  }
+
   async #render(ctx: HttpContext, name: string, screen: Screen<any>, errors: FormErrors = {}) {
+    if (screen.problems.length > 0) {
+      ctx.response.status(500)
+      return renderPage(ctx, this.context, 'azu/errors/screen', {
+        screen: screen.toSchema(name),
+        problems: [...screen.problems],
+      })
+    }
     const { data } = screen.options
     return renderPage(ctx, this.context, 'azu/screen', {
       screen: screen.toSchema(name),

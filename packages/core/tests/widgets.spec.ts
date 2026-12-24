@@ -1,11 +1,12 @@
 import { test } from '@japa/runner'
+import { assertProblem } from './helpers/screens.ts'
 import { Logger } from '@adonisjs/core/logger'
 import type { HttpContext } from '@adonisjs/core/http'
 import { Bouncer } from '@adonisjs/bouncer'
 import { Database } from '@adonisjs/lucid/database'
 import { BaseModel, column } from '@adonisjs/lucid/orm'
 import { DateTime } from 'luxon'
-import { checkWidgets } from '../src/doctor/checks.ts'
+import { checkScreens, checkWidgets } from '../src/doctor/checks.ts'
 import { column as listColumn } from '../src/resources/columns.ts'
 import { defineResource } from '../src/resources/define_resource.ts'
 import { filter } from '../src/resources/filters.ts'
@@ -311,11 +312,13 @@ test.group('Widget values (FR-24)', () => {
 test.group('Widgets screens (FR-24)', () => {
   test('a screen has exactly one of component, form or widgets', ({ assert }) => {
     const widgets = [metric.value('Orders').count(orders)]
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ component: 'Overview', widgets }),
       /exactly one of "component".*"form".*"widgets".*not more than one/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () =>
         loose({
           widgets,
@@ -328,14 +331,15 @@ test.group('Widgets screens (FR-24)', () => {
         }),
       /not more than one/
     )
-    assert.throws(() => loose({ widgets, data: () => ({}) }), /widgets and "data"/)
-    assert.throws(
+    assertProblem(assert, () => loose({ widgets, data: () => ({}) }), /widgets and "data"/)
+    assertProblem(
+      assert,
       () => loose({ component: 'Overview', ranges: ['7d'] }),
       /"ranges", which only a widgets screen uses/
     )
-    assert.throws(() => loose({ widgets: [] }), /at least one widget/)
-    assert.throws(() => loose({ widgets, ranges: ['week'] }), /ranges include "week"/)
-    assert.throws(() => loose({ widgets: [{}] }), /made with metric.value\(\)/)
+    assertProblem(assert, () => loose({ widgets: [] }), /at least one widget/)
+    assertProblem(assert, () => loose({ widgets, ranges: ['week'] }), /ranges include "week"/)
+    assertProblem(assert, () => loose({ widgets: [{}] }), /made with metric.value\(\)/)
 
     const screen = loose({ widgets, ranges: ['7d', '30d'] })
     assert.deepEqual(screen.ranges, ['7d', '30d'])
@@ -343,16 +347,19 @@ test.group('Widgets screens (FR-24)', () => {
     assert.deepEqual(loose({ widgets }).ranges, ['30d'])
   })
 
-  test('boot errors name the widget: link filters, date columns, missing parts', ({ assert }) => {
-    assert.throws(
+  test('problems name the widget: link filters, date columns, missing parts', ({ assert }) => {
+    assertProblem(
+      assert,
       () => loose({ widgets: [metric.value('Paid').count(orders).link({ state: 'paid' })] }),
       /"Paid" widget links with the "state" filter, which the "orders" resource doesn't have \(it has status, placedAt\)/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ widgets: [metric.value('Paid').count(orders).link({ status: 'refunded' })] }),
       /links with status=refunded, which that filter doesn't take/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () =>
         loose({
           widgets: [
@@ -364,26 +371,64 @@ test.group('Widgets screens (FR-24)', () => {
         }),
       /"Odd" widget's date\(\) column, "status", isn't a date or datetime column on Order/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ widgets: [metric.value('Custom').using(() => 1)] }),
       /uses using\(\) without an ability/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ widgets: [metric.partition('By status').count(orders)] }),
       /"By status" widget needs groupBy\(\)/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ widgets: [metric.progress('Goal').count(orders).date('placedAt')] }),
       /"Goal" widget needs goal\(\)/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ widgets: [metric.progress('Goal').count(orders).goal(5)] }),
       /"Goal" widget needs date\(\)/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ widgets: [metric.table('Recent').resource(orders).limit(0)] }),
       /limit\(\) must be a whole number/
     )
+  })
+
+  test('every widget with a problem is reported, in doctor under widgets', ({ assert }) => {
+    const screen = loose({
+      ranges: ['week'],
+      widgets: [
+        metric.progress('Signups').count(orders).date('placedAt'),
+        metric.value('Orders').count(orders),
+        metric.partition('By status').count(orders),
+      ],
+    })
+    assert.deepEqual(screen.problems, [
+      'The "Overview" screen: the "Signups" widget needs goal()',
+      'The "Overview" screen: the "By status" widget needs groupBy(): the column to break down by',
+      'The "Overview" screen\'s ranges include "week"; ranges are today, 7d, 30d, 90d, month, quarter, year',
+    ])
+    assert.deepEqual(checkScreens([{ name: 'overview', screen }])[0], {
+      level: 'error',
+      area: 'widgets',
+      message: 'overview: The "Overview" screen: the "Signups" widget needs goal()',
+    })
+  })
+
+  test("a resource's own error, met while checking a widget, doesn't escape", ({ assert }) => {
+    const clashing = defineResource(Order, {
+      policy: NoListPolicy,
+      filters: [filter.dateRange('placedAt'), filter.dateRange('placedAt')],
+    })
+    const screen = loose({
+      widgets: [metric.value('Orders').count(clashing).link({ placedAt: 'x' })],
+    })
+    assert.deepEqual(screen.problems, ['The "Overview" screen couldn\'t be checked'])
+    assert.match((screen.cause as Error).message, /two filters named "placedAt"/)
   })
 
   test('doctor: widget problems are errors; a resource without viewList is a warning', ({
@@ -391,7 +436,7 @@ test.group('Widgets screens (FR-24)', () => {
   }) => {
     const unlisted = defineResource(Order, { policy: NoListPolicy })
     const screen = loose({ widgets: [metric.value('Orders').count(unlisted)] })
-    // A problem boot would refuse, reported if a screen got past it
+    // A problem defineScreen would refuse, reported if a screen got past it
     screen.widgets![0].state.link = { state: 'paid' }
     assert.deepEqual(
       checkWidgets([{ name: 'overview', screen }]).map(({ level, area }) => `${level} ${area}`),
@@ -895,8 +940,11 @@ test.group('Trend buckets (FR-25)', () => {
     assert.isAtMost(bucketCounts('month', 'year').max, 100)
   })
 
-  test('boot refuses a by() that always needs more than 100; doctor one that can', ({ assert }) => {
-    assert.throws(
+  test('a screen refuses a by() that always needs more than 100; doctor one that can', ({
+    assert,
+  }) => {
+    assertProblem(
+      assert,
       () =>
         loose({
           ranges: ['today', '30d'],
@@ -904,7 +952,8 @@ test.group('Trend buckets (FR-25)', () => {
         }),
       /"Hourly" trend counts by\('hour'\), which needs more than 100 buckets for 30d/
     )
-    assert.throws(
+    assertProblem(
+      assert,
       () => loose({ widgets: [metric.trend('Dateless').count(orders)] }),
       /"Dateless" widget needs date\(\)/
     )

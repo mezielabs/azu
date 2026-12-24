@@ -83,7 +83,7 @@ export async function buildNavigation(
         name,
         label: screen.options.label,
         icon: screen.options.icon ?? null,
-        href: `${path}/screens/${name}`,
+        href: `${path}/screens/${encodeURIComponent(name)}`,
         external: false,
       },
     })
