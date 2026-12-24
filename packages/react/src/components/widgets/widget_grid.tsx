@@ -112,7 +112,7 @@ function WidgetCard(props: {
       {widget.note && <p className="azu-widget-note">{widget.note}</p>}
       {data?.status === 'error' ? (
         <div className="azu-widget-error" role="status">
-          <p>Couldn't load this</p>
+          <p>{data.message ?? "Couldn't load this"}</p>
           {/* This widget's prop only: the others keep what they have */}
           <button
             type="button"

@@ -1,3 +1,4 @@
+import type { Assert } from '@japa/assert'
 import { test } from '@japa/runner'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { LucidModel } from '@adonisjs/lucid/types/model'
@@ -155,43 +156,150 @@ test.group('ResourceRegistry', () => {
     assert.isUndefined(registry.get('orders'))
   })
 
-  test('rejects two resources with the same URL name', ({ assert }) => {
-    const registry = new ResourceRegistry().register(resource('Product'))
-
-    assert.throws(
-      () => registry.register(resource('Product')),
-      /Two admin resources are named "products"/
+  /** One that can't open is only reachable as broken (#128) */
+  function assertBroken(assert: Assert, registry: ResourceRegistry, name: string, why: RegExp) {
+    assert.isUndefined(registry.get(name))
+    assert.notInclude(
+      registry.all().map((item) => item.name),
+      name
     )
+    assert.match(
+      registry
+        .brokenNamed(name)
+        .flatMap((item) => item.problems)
+        .join('\n'),
+      why
+    )
+  }
+
+  test('with two resources of one URL name, neither opens', ({ assert }) => {
+    const [first, second, other] = [resource('Product'), resource('Product'), resource('Order')]
+    const registry = new ResourceRegistry().register(first, other)
+    assert.strictEqual(registry.get('products'), first)
+
+    registry.register(second)
+    assertBroken(assert, registry, 'products', /Two admin resources are named "products"/)
+    assert.deepEqual(registry.brokenNamed('products'), [first, second])
+    // By model too, from either one, so relations and widgets can't use them
+    for (const item of [first, second]) {
+      assert.isUndefined(registry.forModel(item.model))
+      assert.strictEqual(registry.brokenFor(item.model), item)
+      assert.isNotEmpty(item.problems)
+    }
+    assert.deepEqual(registry.all(), [other])
   })
 
-  test('rejects an action named delete, which is the built-in Delete', ({ assert }) => {
+  test('an action named delete, which is the built-in Delete', ({ assert }) => {
     const products = resource('Product', { actions: [action.row('delete').handle(() => {})] })
-    assert.throws(
-      () => new ResourceRegistry().register(products),
-      /declares an action named "delete"/
-    )
+    const registry = new ResourceRegistry().register(products)
+    assertBroken(assert, registry, 'products', /declares an action named "delete"/)
   })
 
-  test("rejects filters that clash with the list's parameters or each other", ({ assert }) => {
-    const reserved = resource('Product', { filters: [filter.custom('Search', (q) => q)] })
-    assert.throws(
-      () => new ResourceRegistry().register(reserved),
-      /filter named "search", which the list uses/
-    )
+  test("filters that clash with the list's parameters or each other", ({ assert }) => {
     // ?columns= is the list's too (U09)
-    const columns = resource('Product', { filters: [filter.custom('Columns', (q) => q)] })
-    assert.throws(
-      () => new ResourceRegistry().register(columns),
-      /filter named "columns", which the list uses/
-    )
+    for (const label of ['Search', 'Sort', 'Columns']) {
+      const reserved = resource('Product', { filters: [filter.custom(label, (q) => q)] })
+      const registry = new ResourceRegistry().register(reserved)
+      const name = label.toLowerCase()
+      assertBroken(
+        assert,
+        registry,
+        'products',
+        new RegExp(`filter named "${name}", which the list uses`)
+      )
+    }
     const twice = resource('Product', {
       filters: [filter.select('status', {}), filter.boolean('status')],
     })
-    assert.throws(() => new ResourceRegistry().register(twice), /two filters named "status"/)
+    const registry = new ResourceRegistry().register(twice)
+    assertBroken(assert, registry, 'products', /two filters named "status"/)
   })
 
-  test('rejects anything not made by defineResource', ({ assert }) => {
-    assert.throws(() => new ResourceRegistry().register({} as never), /defineResource/)
+  test('file and image fields without Drive: only that resource', ({ assert }) => {
+    const fields = [field.image('photo'), field.file('manual'), field.text('name')]
+    const products = resource('Product', { fields })
+    const orders = resource('Order', { fields: [field.text('number')] })
+    const registry = new ResourceRegistry({ hasDrive: () => false }).register(products, orders)
+    assertBroken(
+      assert,
+      registry,
+      'products',
+      /\("photo", "manual"\), which store uploads with Drive.*node ace add @adonisjs\/drive/
+    )
+    assert.deepEqual(registry.all(), [orders])
+
+    const withDrive = resource('Product', { fields })
+    assert.deepEqual(new ResourceRegistry().register(withDrive).all(), [withDrive])
+  })
+
+  test('every problem is recorded, not only the first', ({ assert }) => {
+    const products = resource('Product', {
+      actions: [action.row('delete').handle(() => {})],
+      filters: [
+        filter.boolean('status'),
+        filter.boolean('status'),
+        filter.custom('Page', () => {}),
+      ],
+      fields: [field.image('photo')],
+    })
+    new ResourceRegistry({ hasDrive: () => false }).register(products, resource('Product'))
+    assert.lengthOf(products.problems, 5)
+  })
+
+  test('a definition Azu cannot read never throws', ({ assert }) => {
+    const define = defineResource as (...args: unknown[]) => Resource<any, any>
+    // What a circular import leaves behind
+    assert.match(define(undefined, {}).problems[0], /needs a Lucid model/)
+    assert.match(define({ name: 'Product' }).problems.join(), /^$/)
+    assert.match(
+      define({ name: 'Product' }, { actions: [undefined], columns: 'name' }).problems.join('\n'),
+      /something in "columns".*\n.*something in "actions" that isn't made with action\.row\(\)/
+    )
+    const thrown = new Error('from the app')
+    const broken = define(
+      { name: 'Product' },
+      {
+        columns: [
+          {
+            toJSON() {
+              throw thrown
+            },
+          },
+        ],
+      }
+    )
+    assert.deepEqual(broken.problems, [`Resource "products" couldn't be checked`])
+    assert.strictEqual(broken.problemDetails[0].cause, thrown)
+
+    // Several without a model don't clash over a name they don't have
+    const registry = new ResourceRegistry().register(define(undefined, {}), define(undefined, {}))
+    assert.lengthOf(registry.allBroken(), 2)
+  })
+
+  test('anything not made by defineResource', ({ assert }) => {
+    const registry = new ResourceRegistry().register({} as never, undefined as never)
+    assert.deepEqual(registry.all(), [])
+    assert.match(registry.allBroken()[0].problems[0], /defineResource/)
+  })
+
+  test("a file that didn't load doesn't take the name of a resource that works", ({ assert }) => {
+    const products = resource('Product')
+    const standIn = () => Resource.broken('Product', "product.ts couldn't be loaded")
+    for (const order of [
+      [products, standIn()],
+      [standIn(), products],
+    ]) {
+      const registry = new ResourceRegistry().register(...order)
+      assert.strictEqual(registry.get('products'), products)
+      assert.deepEqual(registry.brokenNamed('products'), [])
+      assert.isUndefined(registry.brokenFor(products.model))
+      assert.lengthOf(registry.allBroken(), 1)
+    }
+    // On its own, it stands for the model its file is named after
+    const alone = new ResourceRegistry().register(standIn())
+    assert.lengthOf(alone.brokenNamed('products'), 1)
+    assert.exists(alone.brokenFor({ name: 'Product' }))
+    assert.isUndefined(alone.brokenFor({ name: 'Order' }))
   })
 })
 
@@ -217,10 +325,34 @@ test.group('loadResources', () => {
     )
   })
 
-  test('explains a file that does not export a resource', async ({ assert, fs }) => {
-    await fs.create('resources/broken.ts', `export default { name: 'nope' }\n`)
+  test("a file that throws or exports something else doesn't stop the rest", async ({
+    assert,
+    fs,
+  }) => {
+    await fs.create('resources/order_item_resource.ts', `export default { name: 'nope' }\n`)
+    await fs.create('resources/tags.ts', `throw new Error('the database password is hunter2')\n`)
+    await fs.create(
+      'resources/user_resource.ts',
+      `import { defineResource } from '${definer}'\nexport default defineResource(undefined as any, {} as any)\n`
+    )
+    await fs.create(
+      'resources/zebra_resource.ts',
+      `import { defineResource } from '${definer}'\nexport default defineResource({ name: 'Zebra' } as any, { policy: class {} })\n`
+    )
 
-    await assert.rejects(() => loadResources(fs.basePath + '/resources'), /must export a resource/)
+    const resources = await loadResources(fs.basePath + '/resources')
+    // Named after their files, so their usual URLs say what's wrong
+    assert.deepEqual(
+      resources.map((item) => item.name),
+      ['order-items', 'tags', 'users', 'zebras']
+    )
+    const [items, tags, users, zebras] = resources
+    assert.match(items.problems[0], /^order_item_resource\.ts must export a resource/)
+    // The app's error is kept for the log and doctor, off the page
+    assert.deepEqual(tags.problems, ["tags.ts couldn't be loaded"])
+    assert.match(String(tags.problemDetails[0].cause), /hunter2/)
+    assert.match(users.problems[0], /^user_resource\.ts: defineResource\(\) needs a Lucid model/)
+    assert.deepEqual(zebras.problems, [])
   })
 
   test('treats a missing directory as no resources', async ({ assert, fs }) => {

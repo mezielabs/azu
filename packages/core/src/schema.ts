@@ -259,7 +259,10 @@ export type PartitionRow = {
 export type WidgetData =
   | {
       status: 'error'
-      /** Why, when it's something the user can act on (a trend's range too long) */
+      /**
+       * Why, when it's something the user can act on: a trend's range too
+       * long, or a resource whose configuration needs fixing (#128)
+       */
       message?: string
     }
   | {
@@ -436,7 +439,8 @@ export type FormFieldSchema = FieldSchema & {
   optionsUrl: string | null
   /**
    * Why the form shows the field read-only, shown under it: a
-   * `manyToMany` field with attachments outside its scope or beyond its load limit
+   * `manyToMany` field with attachments outside its scope or beyond its load
+   * limit, or a relation whose resource can't open (#128)
    */
   readOnlyReason: string | null
   /** Not optional and not nullable in the validator, with no conditional rule */
@@ -481,6 +485,8 @@ export type RelationTable = {
   label: string
   /** The related resource's URL name */
   resource: string
+  /** Why there's nothing to show, when the related resource can't open (#128); else `null` */
+  problem: string | null
   columns: ColumnSchema[]
   /** The related resource's title attribute */
   titleColumn: string | null

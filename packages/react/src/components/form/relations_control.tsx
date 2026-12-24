@@ -89,7 +89,10 @@ export function RelationsControl(props: ControlProps) {
         <TagList
           className="azu-tag-list"
           items={selected}
-          renderEmptyState={() => <span className="azu-cell-empty">None</span>}
+          // Not "None" when some are attached but can't be shown: the reason says so
+          renderEmptyState={() =>
+            field.readOnlyReason ? null : <span className="azu-cell-empty">None</span>
+          }
         >
           {(item) => (
             <Tag

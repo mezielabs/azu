@@ -2,9 +2,9 @@ import { AdminLayout, Head, PageHeader, type ScreenErrorPageProps } from '@mezie
 import { screenBreadcrumbs } from '@mezielabs/azu/shared'
 
 /**
- * Shown with a 500 in place of a screen that can't open: its options, or
- * one of its widgets, can't work as written. The rest of the panel, and
- * the app, carry on.
+ * Shown with a 500 in place of a screen or a resource that can't open:
+ * its options, or one of a screen's widgets, can't work as written. The
+ * rest of the panel, and the app, carry on.
  */
 export default function ScreenError({ azu, screen, problems }: ScreenErrorPageProps) {
   return (
@@ -17,7 +17,7 @@ export default function ScreenError({ azu, screen, problems }: ScreenErrorPagePr
       />
       <div className="azu-screen" data-azu-screen={screen.name}>
         <div className="azu-form-errors" role="alert">
-          <p>This screen can&apos;t open until its configuration is fixed:</p>
+          <p>This page can&apos;t open until its configuration is fixed:</p>
           <ul>
             {problems.map((problem, index) => (
               <li key={index}>{problem}</li>

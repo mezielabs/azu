@@ -1,7 +1,8 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
 import { test } from '@japa/runner'
-import type { FileSystem } from '@japa/file-system'
+import { FileSystem } from '@japa/file-system'
 import { IgnitorFactory } from '@adonisjs/core/factories'
 import type { ApplicationService } from '@adonisjs/core/types'
 import type { LucidModel } from '@adonisjs/lucid/types/model'
@@ -24,6 +25,15 @@ export default defineScreen({
   ability: { execute() {} } as any,
   widgets: [metric.progress('Signups this week').count(products as any) as any],
 })
+`
+
+const builders = new URL('../index.ts', import.meta.url).href
+
+/** A resource file on a stand-in model, with `options` as source */
+const resourceFile = (name: string, options = '') =>
+  `import { action, defineResource, field, filter } from '${builders}'
+void [action, field, filter]
+export default defineResource({ name: '${name}' } as any, { policy: class {}, ${options} } as any)
 `
 
 /** Serves the booted app over HTTP and requests `path` */
@@ -49,7 +59,8 @@ async function request(app: ApplicationService, path: string) {
 async function bootApp(
   fs: FileSystem,
   admin: AzuConfigInput,
-  preload: (app: ApplicationService) => void | Promise<void> = () => {}
+  preload: (app: ApplicationService) => void | Promise<void> = () => {},
+  environment: 'web' | 'console' = 'web'
 ) {
   await fs.create(
     'app/admin/resources/product_resource.ts',
@@ -67,7 +78,7 @@ async function bootApp(
     })
     .create(fs.baseUrl, { importer: (filePath) => import(filePath) })
 
-  const app = ignitor.createApp('web')
+  const app = ignitor.createApp(environment)
   await app.init()
   await app.boot()
   await app.start(() => preload(app))
@@ -214,5 +225,175 @@ test.group('A misconfigured screen or widget stays in the panel (#100)', (group)
     assert.lengthOf(errors, 1)
     assert.match(errors[0], /can't open the "overview" admin screen: .*needs goal\(\)/)
     await app.terminate()
+  })
+})
+
+/** Each mistake in #128, as a resource file, and what its page says */
+const MISTAKES: Record<string, { file: string; name: string; problem: RegExp }> = {
+  "a file that doesn't export a resource": {
+    file: 'export default { nope: true }\n',
+    name: 'widgets',
+    problem: /widget_resource\.ts must export a resource as its default/,
+  },
+  'a file that throws on import': {
+    file: `throw new Error('password=hunter2')\n`,
+    name: 'widgets',
+    problem: /^widget_resource\.ts couldn't be loaded$/,
+  },
+  'an action named delete': {
+    file: resourceFile('Widget', `actions: [action.row('delete').handle(() => {})]`),
+    name: 'widgets',
+    problem: /action named "delete"/,
+  },
+  'two filters with the same name': {
+    file: resourceFile('Widget', `filters: [filter.boolean('a'), filter.boolean('a')]`),
+    name: 'widgets',
+    problem: /two filters named "a"/,
+  },
+  'a filter named after a list parameter': {
+    file: resourceFile('Widget', `filters: [filter.custom('Sort', () => {})]`),
+    name: 'widgets',
+    problem: /filter named "sort", which the list uses/,
+  },
+  'two resources with the same name': {
+    file: resourceFile('Product'),
+    name: 'products',
+    problem: /Two admin resources are named "products" \(Product and Product\)/,
+  },
+  'an image field without Drive': {
+    file: resourceFile('Widget', `fields: [field.image('photo')]`),
+    name: 'widgets',
+    problem: /\("photo"\), which store uploads with Drive, and Drive isn't set up/,
+  },
+}
+
+test.group('A misconfigured resource stays in the panel (#128)', (group) => {
+  group.each.timeout(30_000)
+
+  // A folder per app: Node caches an imported file by its path, so a second
+  // test's files would otherwise be the first one's
+  let apps = 0
+  const appFolder = (fs: FileSystem) => new FileSystem(join(fs.basePath, `app${++apps}`))
+
+  const publicRoute = async (app: ApplicationService) => {
+    const router = await app.container.make('router')
+    router.get('/', () => 'the public site')
+  }
+
+  for (const [mistake, { file, name, problem }] of Object.entries(MISTAKES)) {
+    test(`autoloaded: ${mistake}`, async ({ assert, fs: root }) => {
+      const fs = appFolder(root)
+      await fs.create('app/admin/resources/widget_resource.ts', file)
+      await fs.create('app/admin/resources/order_resource.ts', resourceFile('Order'))
+      // As the home too, the worst place for it
+      const { app, azu } = await bootApp(fs, { home: { resource: name } }, publicRoute)
+
+      assert.deepEqual(await request(app, '/'), { status: 200, body: 'the public site' })
+      const working = azu.resources.all().map((resource) => resource.name)
+      assert.notInclude(working, name)
+      assert.include(working, 'orders')
+      assert.isUndefined(azu.resources.get(name))
+      const problems = azu.resources.brokenNamed(name).flatMap((resource) => resource.problems)
+      assert.match(problems.join('\n').split('\n')[0], problem)
+      assert.notMatch(problems.join(), /hunter2/)
+      await app.terminate()
+    })
+  }
+
+  test('registered from start/azu.ts: every mistake at once', async ({ assert, fs: root }) => {
+    const fs = appFolder(root)
+    const definitions = Object.entries(MISTAKES).filter(([mistake]) => !mistake.includes('file'))
+    for (const [index, [, { file }]] of definitions.entries()) {
+      // One model name each, so only the last pair clashes
+      const own = file.includes("'Product'") ? file : file.replace("'Widget'", `'Widget${index}'`)
+      await fs.create(`resources/widget${index}.ts`, own)
+    }
+    const { app, azu } = await bootApp(fs, {}, async (booting) => {
+      await publicRoute(booting)
+      const service = await booting.container.make('azu')
+      for (const index of definitions.keys()) {
+        const module = await import(new URL(`resources/widget${index}.ts`, fs.baseUrl).href)
+        service.register(module.default)
+      }
+      service.register({ name: 'not a resource' } as never)
+    })
+
+    assert.deepEqual(await request(app, '/'), { status: 200, body: 'the public site' })
+    assert.deepEqual(azu.resources.all(), [])
+    const problems = azu.resources.allBroken().flatMap((resource) => resource.problems)
+    for (const [mistake, { problem }] of definitions) {
+      assert.isTrue(
+        problems.some((message) => problem.test(message)),
+        mistake
+      )
+    }
+    assert.isTrue(problems.some((message) => /only register resources created/.test(message)))
+    await app.terminate()
+  })
+
+  test('the log has every problem, with the error a file threw', async ({ assert, fs: root }) => {
+    const fs = appFolder(root)
+    await fs.create('app/admin/resources/tag_resource.ts', `throw new Error('password=hunter2')\n`)
+    await fs.create('app/admin/resources/product_again.ts', resourceFile('Product'))
+    await fs.create(
+      'app/admin/resources/widget_resource.ts',
+      resourceFile(
+        'Widget',
+        `actions: [action.row('delete').handle(() => {})], fields: [field.file('manual')]`
+      )
+    )
+    const errors: [{ err?: Error; resource?: string }, string][] = []
+    const { app } = await bootApp(fs, {}, async (booting) => {
+      const logger = await booting.container.make('logger')
+      logger.error = ((...args: unknown[]) => errors.push(args as never)) as never
+    })
+    // Two that clash are one line
+    assert.sameMembers(
+      errors.map(([{ resource }]) => resource),
+      ['products', 'tags', 'widgets', 'widgets']
+    )
+    const [details, message] = errors.find(([{ resource }]) => resource === 'tags')!
+    assert.match(
+      message,
+      /can't open the "tags" admin resource: tag_resource\.ts couldn't be loaded/
+    )
+    assert.equal(details.err?.message, 'password=hunter2')
+    await app.terminate()
+  })
+
+  test("a home that may be in a file that didn't load is logged, not thrown", async ({
+    assert,
+    fs: root,
+  }) => {
+    const fs = appFolder(root)
+    await fs.create('app/admin/resources/shop_things.ts', `throw new Error('no')\n`)
+    const errors: string[] = []
+    const { app } = await bootApp(fs, { home: { resource: 'invoices' } }, async (booting) => {
+      const logger = await booting.container.make('logger')
+      logger.error = ((...args: unknown[]) => errors.push(String(args.at(-1)))) as never
+    })
+    assert.match(
+      errors.join('\n'),
+      /resource: "invoices" \}, but no resource has that name\. It may/
+    )
+    await app.terminate()
+  })
+
+  test('a command starts with a home that names nothing, so doctor can report it', async ({
+    assert,
+    fs: root,
+  }) => {
+    const fs = appFolder(root)
+    const { app } = await bootApp(fs, { home: 'nowhere' }, () => {}, 'console')
+    assert.isTrue(app.isReady)
+    await app.terminate()
+  })
+
+  test('config/azu.ts mistakes still stop the boot', async ({ assert, fs: root }) => {
+    const fs = appFolder(root)
+    await assert.rejects(
+      async () => bootApp(fs, { perPage: 7 as never }),
+      /"perPage" in config\/azu\.ts must be/
+    )
   })
 })

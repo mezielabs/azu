@@ -32,7 +32,8 @@ function optionLabel(option: { id: string | number; title: string | null }) {
  *   without a search. While the input shows the selection, the list
  *   loads unfiltered.
  * - Read-only (set on the field, or because the user can't list the
- *   related resource): the current value, with no options.
+ *   related resource): the current value, with no options. When the
+ *   related resource can't open (#128), it says so.
  */
 export function RelationControl(props: ControlProps) {
   const { field, errors } = props
@@ -110,9 +111,9 @@ export function RelationControl(props: ControlProps) {
           </Button>
         )}
       </div>
-      {field.help && (
+      {(field.help || field.readOnlyReason) && (
         <Text slot="description" className="azu-description">
-          {field.help}
+          {[field.help, field.readOnlyReason].filter(Boolean).join(' ')}
         </Text>
       )}
       <FieldError className="azu-field-error">{errors.join(' ')}</FieldError>

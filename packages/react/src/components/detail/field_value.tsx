@@ -23,13 +23,30 @@ const PLAIN = new Set(['text', 'number', 'decimal', 'select', 'boolean'])
  * Given the list column of the same name (layout 3/4), a number,
  * decimal, badge or boolean value is shown as the list shows it: the
  * column's currency format, its badge colour and label.
+ *
+ * A relation whose resource can't open (#128) says so: under a
+ * `belongsTo`'s record, and in place of a `manyToMany`'s, which the
+ * server leaves out.
  */
-export function FieldValueView(props: {
-  field: FieldSchema
+export function FieldValueView(props: ValueProps) {
+  const { problem } = props.field
+  if (!problem) return <Value {...props} />
+  return (
+    <>
+      {props.field.kind !== 'manyToMany' && <Value {...props} />}
+      <p className="azu-description">{problem}</p>
+    </>
+  )
+}
+
+type ValueProps = {
+  field: FieldSchema & { problem?: string | null }
   value: FieldValue
   timezone: string
   column?: ColumnSchema
-}) {
+}
+
+function Value(props: ValueProps) {
   const { field, value, timezone, column } = props
   if (value === null || value === '') return EMPTY
 

@@ -11,10 +11,12 @@ import {
   checkConfig,
   checkPolicies,
   checkPublished,
+  checkResources,
   checkScreens,
   checkScreenValidators,
   checkWidgets,
   checkValidators,
+  isReadable,
   type Finding,
 } from '../src/doctor/checks.ts'
 import { FILE_KINDS } from '../src/files/uploads.ts'
@@ -40,22 +42,25 @@ async function filesIn(dir: string, pattern: RegExp): Promise<string[]> {
  * reports what won't work as written. Config that points at missing
  * guards, disks or files; policy methods resources rely on; form fields
  * their validators don't declare; component names no file registers;
- * screens and widgets that can't work as written;
+ * resources, screens and widgets that can't work as written;
  * and published pages whose original changed in a newer
  * `@mezielabs/azu-react`. Exits with 1 when it finds an error.
  */
 export default class AzuDoctor extends BaseCommand {
   static commandName = 'azu:doctor'
   static description =
-    'Check config, policies, validators, components, screens, widgets and published pages'
+    'Check config, resources, policies, validators, components, screens, widgets and published pages'
   static options: CommandOptions = { startApp: true }
 
   async run() {
     const config = this.app.config.get<AzuConfig>('azu', defineConfig())
     const azu = await this.app.container.make('azu')
-    const resources = azu.resources.all()
+    const working = azu.resources.all()
+    const broken = azu.resources.allBroken()
+    // The rest of what's wrong with one that can't open is worth knowing now too (#128)
+    const resources = [...working, ...broken.filter(isReadable)]
     const screens = azu.screens.all()
-    const working = screens.filter(({ screen }) => screen.problems.length === 0)
+    const workingScreens = screens.filter(({ screen }) => screen.problems.length === 0)
     const root = fileURLToPath(this.app.appRoot)
 
     const uploadDisks = resources.flatMap((resource) =>
@@ -100,20 +105,25 @@ export default class AzuDoctor extends BaseCommand {
         entryExists: existsSync(this.app.makePath(config.entry)),
         viteConfig: existsSync(vite) ? await readFile(vite, 'utf8') : null,
         autoloadExists: autoload === false ? null : existsSync(this.app.makePath(autoload)),
-        resourceCount: resources.length,
+        resourceCount: working.length + broken.length,
         screenNames: screens.map((entry) => entry.name),
-        resourceNames: resources.map((resource) => resource.name),
+        resourceNames: working.map((resource) => resource.name),
+        brokenResourceNames: broken.map((resource) => resource.name),
       }),
+      ...checkResources(broken),
       ...checkPolicies(resources),
       ...checkValidators(resources),
       ...checkScreens(screens),
-      ...checkScreenValidators(working),
-      ...checkWidgets(working),
-      ...checkComponents(resources, registered, working),
+      ...checkScreenValidators(workingScreens),
+      ...checkWidgets(workingScreens),
+      ...checkComponents(resources, registered, workingScreens),
       ...checkPublished(published, pkg && { version: pkg.version, sources }),
     ]
 
-    this.report(findings, { resources: resources.length, published: published.length })
+    this.report(findings, {
+      resources: working.length + broken.length,
+      published: published.length,
+    })
     if (findings.some((finding) => finding.level === 'error')) this.exitCode = 1
   }
 
@@ -130,6 +140,7 @@ export default class AzuDoctor extends BaseCommand {
   protected report(findings: Finding[], counts: { resources: number; published: number }) {
     const areas = [
       'config',
+      'resources',
       'policies',
       'validators',
       'components',

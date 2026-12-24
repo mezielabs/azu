@@ -2,7 +2,7 @@ import type { HttpContext } from '@adonisjs/core/http'
 import type { LucidModel, LucidRow } from '@adonisjs/lucid/types/model'
 import type { Azu } from '../azu.ts'
 import { columnName, listRecords, whereSearch } from '../list/list_records.ts'
-import { allows } from '../resources/abilities.ts'
+import { allows, maySeeProblems } from '../resources/abilities.ts'
 import type { Resource } from '../resources/define_resource.ts'
 import type {
   ColumnSchema,
@@ -65,6 +65,29 @@ export function relationKeys(model: LucidModel, name: string): RelationKeys | nu
   }
 }
 
+/**
+ * What a relation says when the resource it points at can't open (#128),
+ * or `null` when it can. A `belongsTo` still shows its record; the others
+ * are read through the resource, so they show nothing. A user who couldn't
+ * list the resource anyway isn't told about it: only that a `manyToMany`
+ * isn't shown, since an empty value would read as none attached.
+ */
+export async function brokenRelation(
+  ctx: HttpContext,
+  context: RelationsContext,
+  model: LucidModel,
+  field: Pick<FieldSchema, 'name' | 'kind'>
+): Promise<string | null> {
+  const keys = relationKeys(model, field.name)
+  const broken = keys && context.azu.resources.brokenFor(keys.related)
+  if (!broken) return null
+  if (await maySeeProblems(ctx, [broken])) {
+    const effect = field.kind === 'belongsTo' ? 'is read-only' : "can't be shown"
+    return `The ${broken.label} resource can't open until its configuration is fixed, so this ${effect}.`
+  }
+  return field.kind === 'manyToMany' ? "This can't be shown right now." : null
+}
+
 /** The key Lucid expects when assigning or syncing a picker selection. */
 export function relationValueKey(keys: RelationKeys, record: LucidRow): string | number {
   const key = keys.type === 'manyToMany' ? keys.relatedKey : keys.localKey
@@ -118,7 +141,11 @@ export async function belongsToValue(
   const viewable = resource ? await allows(ctx, resource, 'view', related) : false
   return {
     id: relationValueKey(keys, related),
-    title: titleOf(related, titleAttribute(field, resource)),
+    // Its title still names the record when the related resource can't open
+    title: titleOf(
+      related,
+      titleAttribute(field, resource ?? context.azu.resources.brokenFor(keys.related))
+    ),
     href: viewable
       ? `${context.config.path}/resources/${resource!.name}/${related.$primaryKeyValue}`
       : null,
@@ -134,7 +161,8 @@ export const MANY_TO_MANY_LIMIT = 200
 /**
  * The records a `manyToMany` field has attached (FR-09), through the
  * related resource's `query` hook, by title, each with a link to its
- * detail page when the user may `view` it.
+ * detail page when the user may `view` it. None when that resource can't
+ * open (#128): without its hook, records it hides would show.
  */
 export async function manyToManyValues(
   ctx: HttpContext,
@@ -145,6 +173,7 @@ export async function manyToManyValues(
 ): Promise<RelationValue[]> {
   const keys = relationKeys(model, field.name)
   if (!keys || keys.type !== 'manyToMany') return []
+  if (context.azu.resources.brokenFor(keys.related)) return []
   const resource = context.azu.resources.forModel(keys.related)
   const title = titleAttribute(field, resource)
 
@@ -396,7 +425,8 @@ const warned = new Set<string>()
  * records, through the related resource (its columns, `query` hook and
  * preloads, and a `view` check per row for links). A table shows only
  * when the user passes the related resource's `viewList`; a relation
- * without a resource for its model is skipped, with a warning.
+ * without a resource for its model is skipped, with a warning. One whose
+ * resource can't open (#128) is a table with only a `problem`.
  */
 export async function hasManyTables(
   ctx: HttpContext,
@@ -412,6 +442,31 @@ export async function hasManyTables(
     const keys = relationKeys(resource.model, field.name)
     if (!keys || keys.type !== 'hasMany') continue
 
+    const pageParam = `${field.name}Page`
+    const broken = context.azu.resources.brokenFor(keys.related)
+    if (broken) {
+      const problem = await brokenRelation(ctx, context, resource.model, field)
+      if (!problem) continue
+      tables.push({
+        name: field.name,
+        label: field.label,
+        resource: broken.name,
+        problem,
+        columns: [],
+        titleColumn: null,
+        rows: [],
+        meta: {
+          total: 0,
+          unfilteredTotal: null,
+          perPage: RELATION_PAGE_SIZE,
+          currentPage: 1,
+          lastPage: 1,
+        },
+        pageParam,
+      })
+      continue
+    }
+
     const related = context.azu.resources.forModel(keys.related)
     if (!related) {
       const key = `${resource.name}.${field.name}`
@@ -425,7 +480,6 @@ export async function hasManyTables(
     }
     if (!(await allows(ctx, related, 'viewList'))) continue
 
-    const pageParam = `${field.name}Page`
     const requested = Number(ctx.request.qs()[pageParam])
     const page = Number.isInteger(requested) && requested > 0 ? requested : 1
     const parentKey = read(record, keys.localKey)
@@ -451,6 +505,7 @@ export async function hasManyTables(
       name: field.name,
       label: field.label,
       resource: related.name,
+      problem: null,
       columns: hasManyColumns(related.toSchema().columns, keys.related, keys.foreignKey).map(
         (column) => ({ ...column, sortable: false })
       ),

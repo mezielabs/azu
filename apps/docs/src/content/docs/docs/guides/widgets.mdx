@@ -129,6 +129,8 @@ The "Overview" screen: the "Paid orders" widget links with the "state" filter, w
 
 Only users who pass the screen's ability see that. The same message goes to your log at boot, and to [`node ace azu:doctor`](/docs/reference/doctor/#widgets), which exits with 1. Run doctor in CI to catch it before a deploy.
 
+A mistake in a widget's *resource* doesn't close the screen. The widget's card says so, and the others load.
+
 ## Indexes
 
 Each widget queries its resource's table with the range on the `date()` column. Index that column, and a table widget's sort column.

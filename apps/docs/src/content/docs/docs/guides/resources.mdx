@@ -55,7 +55,17 @@ Then register each one in `start/azu.ts`. The demo's file shows how, in its comm
 
 <DemoCode file="start/azu.ts" />
 
-Note: registering the same resource twice does nothing. Two resources with the same URL name stop the app from booting.
+Note: here the import is yours, not Azu's. If a resource's file fails to import, so does `start/azu.ts`, and the app doesn't boot.
+
+Registering the same resource twice does nothing.
+
+## Mistakes
+
+Most mistakes fail `tsc`. A few only show when the app boots, such as two resources with the same URL name, or two filters with the same name.
+
+None of those stops your app. Your own routes and the rest of the panel keep working. The resource's pages return a 500 and list what to fix, and nothing reads or writes through it until you do. [Resource errors](/docs/reference/errors/#resource-errors) lists every mistake, and what relations and widgets show meanwhile.
+
+The same messages go to your log at boot, and to [`node ace azu:doctor`](/docs/reference/doctor/#resources), which exits with 1. Run doctor in CI to catch them before a deploy.
 
 ## Generate one
 

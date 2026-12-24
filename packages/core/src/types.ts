@@ -261,7 +261,8 @@ export type ForbiddenPageProps = AzuSharedProps
 
 /**
  * Props for the `azu/errors/screen` page, shown with a 500 in place of a
- * screen that can't open (#100): the screen, and what's wrong with it.
+ * screen (#100) or a resource (#128) that can't open: its name, label and
+ * group, as a screen's, and what's wrong with it.
  */
 export type ScreenErrorPageProps = AzuSharedProps & {
   screen: ScreenSchema
@@ -329,8 +330,11 @@ export type ResourceEditPageProps = AzuSharedProps & {
  */
 export type ResourceShowPageProps = AzuSharedProps & {
   resource: ResourceSchema
-  /** The fields this user may see */
-  fields: FieldSchema[]
+  /**
+   * The fields this user may see. `problem` says why a relation is
+   * limited, when the related resource can't open (#128); else `null`
+   */
+  fields: (FieldSchema & { problem: string | null })[]
   record: RecordData
   /**
    * The record's `createdAt` and `updatedAt`, as ISO strings, for the

@@ -26,6 +26,7 @@ export function widgetProblems(state: WidgetState): string[] {
 
   const { resource } = state
   const model = resource.model
+  if (!model) return problems
   if (state.dateColumn) {
     const type = (model.$getColumn(state.dateColumn)?.meta as { type?: string } | undefined)?.type
     if (type !== 'date' && type !== 'datetime') {
@@ -34,7 +35,9 @@ export function widgetProblems(state: WidgetState): string[] {
       )
     }
   }
-  for (const [filter, value] of Object.entries(state.link ?? {})) {
+  // A resource that can't open has its own problems, and the card says so (#128)
+  const links = resource.problems.length === 0 ? Object.entries(state.link ?? {}) : []
+  for (const [filter, value] of links) {
     if (!resource.filters().some((item) => item.name === filter)) {
       const names = resource.filters().map((item) => item.name)
       problems.push(
